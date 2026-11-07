@@ -12,8 +12,8 @@ import {
   dispatchAction,
   emptyLabel,
   formatFooter,
+  gauge,
   loadBoard,
-  previewTasks,
   startsTaskGroup,
   resolveSelection,
   retainExpanded,
@@ -30,6 +30,10 @@ import {
 const PLUGIN_ID = "openspec-board"
 const PANEL_NAME = "openspec.board"
 const SLASH_NAME = "opsx"
+const BAR_FILL = "#a6e3a1"
+const BAR_TRACK = "#3b3f54"
+const REMAIN = "#eed49f"
+const SELECT = "#7aa2f7"
 
 function disabled(): boolean {
   if (process.env.OPENCODE_OPENSPEC_BOARD_DISABLED === "1") return true
@@ -49,10 +53,32 @@ function sameDir(left: string, right: string): boolean {
   return normalize(left) === normalize(right)
 }
 
+/** CJK 字元在終端佔兩欄；對齊與截斷都以顯示寬度計算。 */
+function charWidth(char: string): number {
+  const code = char.codePointAt(0) ?? 0
+  return (code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xff00 && code <= 0xff60) ? 2 : 1
+}
+
+function textWidth(value: string): number {
+  let width = 0
+  for (const char of value) width += charWidth(char)
+  return width
+}
+
 /** 依終端寬度截斷，避免長標題換行把版面撐開。 */
 function fit(value: string, width: number): string {
   if (width <= 1) return ""
-  return value.length <= width ? value : value.slice(0, width - 1) + "…"
+  if (textWidth(value) <= width) return value
+  let result = ""
+  let used = 0
+  for (const char of value) {
+    const next = used + charWidth(char)
+    if (next > width - 1) break
+    result += char
+    used = next
+  }
+  return result + "…"
 }
 
 function Footer(props: { text: () => string | undefined; onOpen: () => void }) {
@@ -115,7 +141,7 @@ function Board(props: {
     setSelectedKey(rowKey({ change, task }))
     props.panel.focus()
   }
-  const expandedRows = (change: Change) => props.expanded().has(change.name) && change.total > 3
+  const expandedRows = (change: Change) => props.expanded().has(change.name) && change.total > 0
   const rowId = (row: BoardRow) =>
     row.task ? `openspec-task-${row.change.name}-${row.task.id}` : `openspec-header-${row.change.name}`
   let revealPending = false
@@ -136,9 +162,31 @@ function Board(props: {
   // 扣除面板邊框與左右各一欄的 paddingX。
   const width = () => Math.max(24, props.panel.width - 6)
   const line = (text: string, fg?: string) => <text fg={fg} wrapMode="none" truncate>{fit(text, width())}</text>
-  const totals = () => {
+  const remaining = () => {
+    const current = props.state()
+    return current.kind === "ready" ? current.total - current.done : 0
+  }
+  const noTasks = () => {
+    const current = props.state()
+    return current.kind === "ready" && current.total === 0
+  }
+  const doneLabel = () => {
     const current = props.state()
     return current.kind === "ready" ? `${current.done}/${current.total}` : ""
+  }
+  const allComplete = () => {
+    const current = props.state()
+    return current.kind === "ready" && current.total > 0 && current.done === current.total
+  }
+  const summary = () => {
+    const current = props.state()
+    if (current.kind !== "ready" || current.total === 0) return undefined
+    const meta = `${Math.round((current.done / current.total) * 100)}%`
+    return {
+      cells: gauge(current.done, current.total, Math.max(10, width() - meta.length - 2)),
+      meta,
+      complete: current.done === current.total,
+    }
   }
   const message = () => {
     const current = props.state()
@@ -146,11 +194,21 @@ function Board(props: {
       : current.kind === "no-changes" ? "目前沒有進行中的 change"
       : current.kind === "no-openspec" ? "尚無可顯示的 OpenSpec 任務" : undefined
   }
-  const headerLine = (item: Change, active: boolean) => {
-    const progress = `${item.done}/${item.total}`
-    const name = fit(item.name, Math.max(6, width() - 2 - progress.length - 2))
-    const pad = Math.max(1, width() - 2 - name.length - progress.length)
-    return `${active ? "> " : "  "}${name}${" ".repeat(pad)}${progress}`
+  const changeLine = (item: Change, active: boolean) => {
+    const marker = item.total === 0 ? "·" : expandedRows(item) ? "▾" : "▸"
+    const right = item.total === 0 ? "尚無任務" : `${item.done}/${item.total}`
+    const prefix = `${active ? "> " : "  "}${marker} `
+    const nameWidth = Math.max(6, width() - textWidth(prefix) - textWidth(right))
+    const name = fit(item.name, nameWidth)
+    const pad = Math.max(1, width() - textWidth(prefix) - textWidth(name) - textWidth(right))
+    return { prefix, name, pad, right }
+  }
+  const changeBar = (item: Change) => {
+    if (item.total === 0) return undefined
+    // 百分比欄固定四格，讓所有 change 的量表與右緣對齊。
+    const label = width() >= 28 ? `${Math.round((item.done / item.total) * 100)}%`.padStart(4) : ""
+    const barWidth = Math.max(10, width() - 4 - (label ? label.length + 2 : 0))
+    return { cells: gauge(item.done, item.total, barWidth), label }
   }
   const toast = (message: string, variant: "success" | "warning" | "info") =>
     context.ui.toast.show({ message, variant, duration: 4000 })
@@ -289,7 +347,7 @@ function Board(props: {
       {
         id: "openspec-board.toggle-tasks",
         bind: "return",
-        enabled: () => (selected()?.total ?? 0) > 3,
+        enabled: () => (selected()?.total ?? 0) > 0,
         // 在任務列按 Enter 會收合所屬 change，游標退回該 change 標題。
         run: () => {
           const current = selected()
@@ -331,7 +389,24 @@ function Board(props: {
   return (
     <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingX={1}>
       <box flexDirection="column" flexShrink={0}>
-        {line(`OpenSpec Tasks   ${changes().length} active · ${totals()}`)}
+        <box flexDirection="row" height={1} justifyContent="space-between">
+          <text fg={context.theme.text.base} wrapMode="none" truncate>{fit("OpenSpec Tasks", width())}</text>
+          <Show when={props.state().kind === "ready"}>
+            <text fg={allComplete() ? BAR_FILL : context.theme.text.base} wrapMode="none">{doneLabel()}</text>
+          </Show>
+        </box>
+        <Show when={summary()}>
+          {(value) => (
+            <box flexDirection="row" height={1}>
+              <text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text>
+              <text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text>
+              <text fg={value().complete ? BAR_FILL : context.theme.text.muted}>{`  ${value().meta}`}</text>
+            </box>
+          )}
+        </Show>
+        <Show when={noTasks()}>
+          <text fg={context.theme.text.muted}>尚無任務</text>
+        </Show>
         {line("─".repeat(width()), "#5a5f7a")}
       </box>
       {/* shortcut: 停用離屏裁切以更新標題座標；大量任務造成延遲時改用離屏排版座標定位。 */}
@@ -348,22 +423,46 @@ function Board(props: {
           {(item, position) => (
             <box
               id={`openspec-change-${item.name}`} flexDirection="column" flexShrink={0} width="100%"
-              marginTop={position() > 0 ? 2 : 0}
+              marginTop={position() > 0 ? 1 : 0}
             >
-              {/* 標題與第一個任務間留一行；change 之間留兩行，層級比任務間距明顯。 */}
+              {/* 標題列顯示剩餘量，量表列顯示完成比例；展開後才列出 tasks。 */}
               <box
-                id={`openspec-header-${item.name}`} height={1} flexShrink={0} marginBottom={1}
-                onMouseDown={() => select(item)}
+                id={`openspec-header-${item.name}`} flexDirection="column" flexShrink={0}
+                marginBottom={expandedRows(item) ? 1 : 0}
+                onMouseDown={() => {
+                  select(item)
+                  if (item.total > 0) props.toggle(item.name)
+                }}
               >
-                {line(headerLine(item, isSelected(item)), isSelected(item) ? "#7aa2f7" : undefined)}
+                <box flexDirection="row" height={1} flexShrink={0}>
+                  <text
+                    fg={isSelected(item) ? SELECT : item.total > 0 && item.done === item.total ? BAR_FILL : context.theme.text.base}
+                    wrapMode="none" truncate
+                  >
+                    {(() => {
+                      const line = changeLine(item, isSelected(item))
+                      return line.prefix + line.name + " ".repeat(line.pad)
+                    })()}
+                  </text>
+                  <text
+                    fg={item.total === 0 ? context.theme.text.muted : item.done === item.total ? BAR_FILL : REMAIN}
+                    wrapMode="none"
+                  >{changeLine(item, isSelected(item)).right}</text>
+                </box>
+                <Show when={changeBar(item)}>
+                  {(value) => (
+                    <box flexDirection="row" height={1} flexShrink={0}>
+                      <text fg={context.theme.text.muted}>{"    "}</text>
+                      <text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text>
+                      <text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text>
+                      <Show when={value().label}>
+                        <text fg={item.done === item.total ? BAR_FILL : context.theme.text.muted}>{`  ${value().label}`}</text>
+                      </Show>
+                    </box>
+                  )}
+                </Show>
               </box>
-              <Show when={item.total === 0}>
-                <text fg={context.theme.text.muted}>  尚無任務</text>
-              </Show>
-              <Show when={item.total > 0 && item.done === item.total}>
-                <text fg={context.theme.text.muted}>  已完成</text>
-              </Show>
-              <For each={previewTasks(item, props.expanded().has(item.name))}>
+              <For each={expandedRows(item) ? item.tasks : []}>
                 {(task, taskIndex) => (
                   <>
                     {/* 大項之間以縮排的細虛線分隔，上下各留一行，與 change 之間的空行區隔層級。 */}
@@ -378,27 +477,19 @@ function Board(props: {
                       id={rowId({ change: item, task })}
                       flexDirection="row" alignItems="flex-start" flexShrink={0} width="100%"
                       marginTop={taskIndex() > 0 && !startsTaskGroup(item.tasks, taskIndex()) ? 1 : 0}
-                      onMouseDown={() => select(item, expandedRows(item) ? task : undefined)}
+                      onMouseDown={() => select(item, task)}
                     >
-                      <text fg={isSelected(item, task) ? "#7aa2f7" : context.theme.text.muted} flexShrink={0}>
+                      <text fg={isSelected(item, task) ? SELECT : context.theme.text.muted} flexShrink={0}>
                         {isSelected(item, task) ? "> " : "  "}{task.done ? "[x]" : "[ ]"} {task.id}{" "}
                       </text>
                       <text
-                        fg={isSelected(item, task) ? "#7aa2f7" : task.done ? context.theme.text.muted : context.theme.text.base}
+                        fg={isSelected(item, task) ? SELECT : task.done ? context.theme.text.muted : context.theme.text.base}
                         flexGrow={1} flexShrink={1} minWidth={0} wrapMode="word"
                       >{task.title}</text>
                     </box>
                   </>
                 )}
               </For>
-              <Show when={item.total > 3}>
-                <text fg={context.theme.text.base} marginTop={1} onMouseDown={() => {
-                  select(item)
-                  props.toggle(item.name)
-                }}>
-                  {props.expanded().has(item.name) ? "  收合" : `  展開其餘 ${item.total - 3} 項`}
-                </text>
-              </Show>
             </box>
           )}
         </For>
@@ -430,7 +521,7 @@ export default disabled()
 
         const toggleTasks = (name: string) => {
           const current = state()
-          if (current.kind !== "ready" || !current.changes.some((item) => item.name === name && item.total > 3)) return
+          if (current.kind !== "ready" || !current.changes.some((item) => item.name === name && item.total > 0)) return
           setExpanded((previous) => {
             const next = new Set(previous)
             if (next.has(name)) next.delete(name)

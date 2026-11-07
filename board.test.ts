@@ -9,6 +9,7 @@ import {
   dispatchAction,
   emptyLabel,
   formatFooter,
+  gauge,
   loadBoard,
   parseContext,
   parseTasks,
@@ -45,6 +46,11 @@ describe("parseTasks", () => {
     const tasks = parseTasks("## 1. 群組\n- 不是任務\n- [ ] 2.1 真任務\n- 專案審查通過後封存")
     assert.equal(tasks.length, 1)
     assert.equal(tasks[0].id, "2.1")
+  })
+
+  test("strips ANSI escapes and control characters from titles", () => {
+    const tasks = parseTasks("- [ ] 1.1 \u001b[31m紅色\u001b[0m\u0007 任務")
+    assert.equal(tasks[0].title, "紅色 任務")
   })
 })
 
@@ -132,6 +138,22 @@ describe("board tasks", () => {
       assert.deepEqual(previewTasks(item, true), item.tasks)
       assert.equal(item.total - previewTasks(item, false).length, Math.max(0, total - 3))
     }
+  })
+
+  // 量表依完成比例填入格數；百分比四捨五入，完成數超出範圍時夾住。
+  test("gauge computes filled cells and percent", () => {
+    assert.deepEqual(gauge(2, 5, 10), { filled: 4, empty: 6, percent: 40 })
+    assert.deepEqual(gauge(0, 5, 10), { filled: 0, empty: 10, percent: 0 })
+    assert.deepEqual(gauge(5, 5, 10), { filled: 10, empty: 0, percent: 100 })
+    assert.deepEqual(gauge(99, 5, 10), { filled: 10, empty: 0, percent: 100 })
+    assert.deepEqual(gauge(-3, 5, 10), { filled: 0, empty: 10, percent: 0 })
+  })
+
+  test("gauge rounds cells and handles empty totals or widths", () => {
+    assert.deepEqual(gauge(1, 3, 10), { filled: 3, empty: 7, percent: 33 })
+    assert.deepEqual(gauge(2, 3, 10), { filled: 7, empty: 3, percent: 67 })
+    assert.deepEqual(gauge(0, 0, 10), { filled: 0, empty: 10, percent: 0 })
+    assert.deepEqual(gauge(2, 5, 0), { filled: 0, empty: 0, percent: 40 })
   })
 
   // 大項編號改變時才分段：首項與同大項不留白，1.x 接 2.1、2.x 接 10.1 都視為新大項。
@@ -330,16 +352,18 @@ describe("stepIndex", () => {
 })
 
 describe("board rows", () => {
-  // 只有展開的 change 會把每個任務列為可選取列；收合或三項以內的 change 只有標題列。
+  // 只有展開的 change 會把每個任務列為可選取列；收合或零任務的 change 只有標題列。
   test("lists task rows only for expanded changes", () => {
     const alpha = change("alpha", 5, 2)
     const beta = change("beta", 2)
     const rows = boardRows([alpha, beta], new Set(["alpha", "beta"]))
     assert.deepEqual(rows.map(rowKey), [
-      "alpha", "alpha\u00001.1", "alpha\u00001.2", "alpha\u00001.3", "alpha\u00001.4", "alpha\u00001.5", "beta",
+      "alpha", "alpha\u00001.1", "alpha\u00001.2", "alpha\u00001.3", "alpha\u00001.4", "alpha\u00001.5",
+      "beta", "beta\u00001.1", "beta\u00001.2",
     ])
     assert.equal(rows[1].task, alpha.tasks[0])
     assert.deepEqual(boardRows([alpha, beta], new Set()).map(rowKey), ["alpha", "beta"])
+    assert.deepEqual(boardRows([change("empty", 0)], new Set(["empty"])).map(rowKey), ["empty"])
   })
 
   // 重新載入後依 key 找回原選取列；任務消失（如收合）退回所屬 change 標題，change 消失則夾在範圍內。

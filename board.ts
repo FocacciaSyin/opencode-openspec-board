@@ -28,6 +28,13 @@ export type ResolvedRoot = { path: string; storeId?: string } | { unresolved: st
 
 export type ContextRunner = (dir: string) => Promise<string>
 
+const TITLE_ESCAPE = /\x1B\[[0-?]*[ -/]*[@-~]/g
+const TITLE_CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
+
+function cleanTitle(value: string): string {
+  return value.replace(TITLE_ESCAPE, "").replace(TITLE_CONTROL, "").trim()
+}
+
 /** 解析 tasks.md 的核取方塊；id 沿用 OpenSpec 的 `1.1` 格式。 */
 export function parseTasks(markdown: string): Task[] {
   const tasks: Task[] = []
@@ -36,7 +43,7 @@ export function parseTasks(markdown: string): Task[] {
     if (!match) continue
     tasks.push({
       id: match[2],
-      title: match[3].trim(),
+      title: cleanTitle(match[3]),
       done: match[1].trim().toLowerCase() === "x",
     })
   }
@@ -372,6 +379,18 @@ export function previewTasks(change: Change, expanded: boolean): Task[] {
   return expanded ? change.tasks : change.tasks.slice(0, 3)
 }
 
+/** 量表格數與百分比；完成數超出範圍時夾在 0..total。 */
+export type Gauge = { filled: number; empty: number; percent: number }
+
+export function gauge(done: number, total: number, width: number): Gauge {
+  const cells = Math.max(0, Math.floor(width))
+  const completed = Math.min(Math.max(0, done), Math.max(0, total))
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0
+  if (total <= 0 || cells === 0) return { filled: 0, empty: cells, percent }
+  const filled = Math.max(0, Math.min(cells, Math.round((completed / total) * cells)))
+  return { filled, empty: cells - filled, percent }
+}
+
 /** 判斷任務是否開啟新的大項（如 1.x 之後的 2.1），供畫面在大項之間加上分隔線。 */
 export function startsTaskGroup(tasks: readonly Task[], index: number): boolean {
   if (index <= 0 || index >= tasks.length) return false
@@ -403,11 +422,11 @@ export function stepIndex(current: number, delta: number, count: number): number
 /** 看板上可用 j/k 選取的一列；沒有 task 代表 change 標題列。 */
 export type BoardRow = { change: Change; task?: Task }
 
-/** 列出可選取列：每張 change 的標題，以及已展開 change（超過三項）的每個任務。 */
+/** 列出可選取列：每張 change 的標題，以及已展開 change（有任務）的每個任務。 */
 export function boardRows(changes: readonly Change[], expanded: ReadonlySet<string>): BoardRow[] {
   return changes.flatMap((change) => [
     { change },
-    ...(expanded.has(change.name) && change.total > 3 ? change.tasks.map((task) => ({ change, task })) : []),
+    ...(expanded.has(change.name) && change.total > 0 ? change.tasks.map((task) => ({ change, task })) : []),
   ])
 }
 
