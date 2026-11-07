@@ -82,9 +82,9 @@
 
 ### Requirement: TUI 摘要固定在清單上方
 
-`/opsx` 看板 SHALL 將剩餘任務總數與整體進度摘要固定在 change 清單上方，不隨清單捲動；change 清單超過可用高度時 SHALL 只捲動清單。
+`/opsx` 看板 SHALL 將完成數／總任務數與整體進度摘要固定在 change 清單上方，不隨清單捲動；change 清單超過可用高度時 SHALL 只捲動清單。
 
 #### Scenario: 長清單仍可見摘要
 
 - **WHEN** 看板有超過可用高度的 changes，使用者捲動清單
-- **THEN** 剩餘任務總數與整體量表持續可見
+- **THEN** 完成數／總任務數與整體量表持續可見
