@@ -193,21 +193,24 @@ function Board(props: {
       : current.kind === "no-changes" ? "目前沒有進行中的 change"
       : current.kind === "no-openspec" ? "尚無可顯示的 OpenSpec 任務" : undefined
   }
+  /** 標題列整行留給名稱；只有零任務時在右側標示「尚無任務」。 */
   const changeLine = (item: Change, active: boolean) => {
     const marker = item.total === 0 ? "·" : expandedRows(item) ? "▾" : "▸"
-    const right = item.total === 0 ? "尚無任務" : `${item.done}/${item.total}`
+    const right = item.total === 0 ? "尚無任務" : ""
     const prefix = `${active ? "> " : "  "}${marker} `
-    const nameWidth = Math.max(6, width() - textWidth(prefix) - textWidth(right))
+    const nameWidth = Math.max(6, width() - textWidth(prefix) - (right ? textWidth(right) + 1 : 0))
     const name = fit(item.name, nameWidth)
-    const pad = Math.max(1, width() - textWidth(prefix) - textWidth(name) - textWidth(right))
+    const pad = right ? Math.max(1, width() - textWidth(prefix) - textWidth(name) - textWidth(right)) : 0
     return { prefix, name, pad, right }
   }
+  // 完成數欄寬取所有 change 的最大值，讓各量表右緣對齊。
+  const countWidth = createMemo(() =>
+    Math.max(0, ...changes().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
   const changeBar = (item: Change) => {
     if (item.total === 0) return undefined
-    // 百分比欄固定四格，讓所有 change 的量表與右緣對齊。
-    const label = width() >= 28 ? `${Math.round((item.done / item.total) * 100)}%`.padStart(4) : ""
-    const barWidth = Math.max(10, width() - 4 - (label ? label.length + 2 : 0))
-    return { cells: gauge(item.done, item.total, barWidth), label }
+    const count = `${item.done}/${item.total}`.padStart(countWidth())
+    const barWidth = Math.max(10, width() - 4 - 2 - count.length)
+    return { cells: gauge(item.done, item.total, barWidth), count }
   }
   const toast = (message: string, variant: "success" | "warning" | "info") =>
     context.ui.toast.show({ message, variant, duration: 4000 })
@@ -378,9 +381,10 @@ function Board(props: {
         <Show when={summary()}>
           {(value) => (
             <box flexDirection="row" height={1}>
-              <text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text>
-              <text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text>
-              <text fg={value().complete ? BAR_FILL : context.theme.text.muted}>{`  ${value().meta}`}</text>
+              {/* 空字串的 text 仍佔一欄，格數為 0 的段落不渲染，避免量表錯位。 */}
+              <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
+              <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
+              <text fg={value().complete ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{`  ${value().meta}`}</text>
             </box>
           )}
         </Show>
@@ -405,7 +409,7 @@ function Board(props: {
               id={`openspec-change-${item.name}`} flexDirection="column" flexShrink={0} width="100%"
               marginTop={position() > 0 ? 1 : 0}
             >
-              {/* 標題列顯示剩餘量，量表列顯示完成比例；展開後才列出 tasks。 */}
+              {/* 標題列只放名稱，量表列右側顯示完成數；展開後才列出 tasks。 */}
               <box
                 id={`openspec-header-${item.name}`} flexDirection="column" flexShrink={0}
                 marginBottom={expandedRows(item) ? 1 : 0}
@@ -424,20 +428,17 @@ function Board(props: {
                       return line.prefix + line.name + " ".repeat(line.pad)
                     })()}
                   </text>
-                  <text
-                    fg={item.total === 0 ? context.theme.text.muted : item.done === item.total ? BAR_FILL : REMAIN}
-                    wrapMode="none"
-                  >{changeLine(item, isSelected(item)).right}</text>
+                  <Show when={item.total === 0}>
+                    <text fg={context.theme.text.muted} wrapMode="none">{changeLine(item, isSelected(item)).right}</text>
+                  </Show>
                 </box>
                 <Show when={changeBar(item)}>
                   {(value) => (
                     <box flexDirection="row" height={1} flexShrink={0}>
                       <text fg={context.theme.text.muted}>{"    "}</text>
-                      <text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text>
-                      <text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text>
-                      <Show when={value().label}>
-                        <text fg={item.done === item.total ? BAR_FILL : context.theme.text.muted}>{`  ${value().label}`}</text>
-                      </Show>
+                      <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
+                      <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
+                      <text fg={item.done === item.total ? BAR_FILL : REMAIN} wrapMode="none" flexShrink={0}>{`  ${value().count}`}</text>
                     </box>
                   )}
                 </Show>
