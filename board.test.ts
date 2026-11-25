@@ -6,8 +6,8 @@ import { after, before, describe, test } from "node:test"
 import {
   boardRows,
   createRootResolver,
+  archivePrompt,
   dispatchAction,
-  emptyLabel,
   formatFooter,
   gauge,
   loadBoard,
@@ -18,7 +18,6 @@ import {
   retainExpanded,
   resolveRoot,
   rowKey,
-  scopedArgs,
   startsTaskGroup,
   stepIndex,
   watchBoard,
@@ -98,7 +97,6 @@ describe("loadBoard", () => {
     assert.equal(alpha?.done, 1)
     assert.equal(alpha?.total, 3)
     assert.equal(alpha?.next?.id, "1.1")
-    assert.equal(scopedArgs(alpha!), "alpha 只做 1.1")
     assert.deepEqual(alpha?.tasks, [
       { id: "1.1", title: "a", done: false },
       { id: "1.2", title: "b", done: true },
@@ -106,13 +104,13 @@ describe("loadBoard", () => {
     ])
 
     const beta = state.changes.find((item) => item.name === "beta")
-    assert.equal(emptyLabel(beta!), "已完成，按 x 封存")
+    assert.equal(archivePrompt(beta!), "beta：移到 archive 並更新主 spec？")
     assert.deepEqual(beta?.tasks, [{ id: "2.1", title: "done", done: true }])
     // RPC 在 JSON 編碼前驗證，不能保留 next: undefined。
     assert.equal(Object.hasOwn(beta!, "next"), false)
 
     const draft = state.changes.find((item) => item.name === "draft")
-    assert.equal(emptyLabel(draft!), "尚無任務，用 openspec-propose")
+    assert.equal(archivePrompt(draft!), "draft：移到 archive 並更新主 spec？")
     assert.deepEqual(draft?.tasks, [])
     assert.equal(Object.hasOwn(draft!, "next"), false)
   })
@@ -502,18 +500,25 @@ describe("formatFooter", () => {
 })
 
 describe("dispatchAction", () => {
-  test("sends the scoped request through a skill", async () => {
+  // 整張執行只帶 change 名稱，不再限定單一任務。
+  test("sends the whole change through the apply skill", async () => {
     const calls: string[][] = []
     const ok = await dispatchAction({
       change: change("alpha", 2),
-      scope: "next",
+      scope: "all",
       send: async (name, text) => {
         calls.push([name, text])
       },
       notify: () => {},
     })
     assert.equal(ok, true)
-    assert.deepEqual(calls, [["openspec-apply-change", "alpha 只做 1.1"]])
+    assert.deepEqual(calls, [["openspec-apply-change", "alpha"]])
+  })
+
+  // 未完成任務數須寫進封存確認文案，讓使用者知道會帶著未完成任務封存。
+  test("archive prompt reports remaining tasks", () => {
+    assert.equal(archivePrompt(change("alpha", 3, 1)), "alpha：還有 2 個任務未完成，仍要移到 archive 並更新主 spec？")
+    assert.equal(archivePrompt(change("beta", 2, 2)), "beta：移到 archive 並更新主 spec？")
   })
 
   test("falls back to the skill name when sending fails", async () => {
@@ -534,7 +539,7 @@ describe("dispatchAction", () => {
     const notes: string[] = []
     const ok = await dispatchAction({
       change: change("gamma", 1, 1),
-      scope: "next",
+      scope: "all",
       send: async () => {},
       notify: (message) => notes.push(message),
     })
@@ -556,10 +561,11 @@ describe("dispatchAction", () => {
     assert.deepEqual(calls, [["openspec-update-change", "alpha"]])
   })
 
-  test("sends the archive skill", async () => {
+  // 封存不檢查完成度，未完成的 change 也照樣送出。
+  test("sends the archive skill even with incomplete tasks", async () => {
     const calls: string[][] = []
     const ok = await dispatchAction({
-      change: change("done", 2, 2),
+      change: change("done", 2, 1),
       scope: "archive",
       send: async (name, text) => {
         calls.push([name, text])

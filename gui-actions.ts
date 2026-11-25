@@ -1,5 +1,5 @@
 import type { Context, SessionRef } from "@opencode/plugin/gui"
-import { dispatchAction, type Change, type DispatchOptions } from "./board.ts"
+import { archivePrompt, dispatchAction, type Change, type DispatchOptions } from "./board.ts"
 
 /** 確認與非同步準備之後重檢 session、skill 與最新 change，避免送到已切換的工作。 */
 export async function runGuiAction(
@@ -36,22 +36,20 @@ export async function runGuiAction(
     notify("這張 change 已不存在，請重新整理", "warning")
     return false
   }
+  // 確認文案依當下完成度產生，mtime 未變才代表使用者確認的內容仍然成立。
   const unchanged = (next: Change | undefined) => next && next.name === change.name && next.mtime === change.mtime &&
-    (scope !== "next" || next.next?.id === change.next?.id) &&
-    (scope !== "archive" || (next.total > 0 && next.done === next.total))
-  if (scope === "archive" && !unchanged(change)) {
-    notify("只有包含任務且全部完成的 change 才能封存", "warning")
+    (scope !== "all" || !!next.next)
+  if (scope === "all" && !change.next) {
+    notify("沒有未完成任務", "warning")
     return false
   }
 
   try {
-    if (scope !== "next") {
-      const title = scope === "all" ? "整張做完？" : scope === "archive" ? "封存 change？" : "更新這張 change？"
-      const description = scope === "all" ? `${change.name}：${change.total} 個任務全部執行？`
-        : scope === "archive" ? `${change.name}：移到 archive 並更新主 spec？`
-          : `${change.name}：重新調整 proposal／specs／design／tasks？`
-      if (!await context.dialogs.confirm({ title, description, confirm: "繼續", danger: scope === "archive" })) return false
-    }
+    const title = scope === "all" ? "整張做完？" : scope === "archive" ? "封存 change？" : "更新這張 change？"
+    const description = scope === "all" ? `${change.name}：${change.total} 個任務全部執行？`
+      : scope === "archive" ? archivePrompt(change)
+        : `${change.name}：重新調整 proposal／specs／design／tasks？`
+    if (!await context.dialogs.confirm({ title, description, confirm: "繼續", danger: scope === "archive" })) return false
     if (!available() || !unchanged(current())) {
       notify("session 或 change 狀態已變更，未送出操作", "warning")
       return false

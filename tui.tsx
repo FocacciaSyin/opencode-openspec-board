@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url"
 import {
   boardRows,
   createRootResolver,
+  archivePrompt,
   dispatchAction,
-  emptyLabel,
   formatFooter,
   gauge,
   loadBoard,
@@ -132,7 +132,6 @@ function Board(props: {
   })
   const selectedRow = () => rows()[selectedIndex()]
   const selected = () => selectedRow()?.change
-  const selectedTask = () => selectedRow()?.task
   const isSelected = (change: Change, task?: Task) => {
     const row = selectedRow()
     return row !== undefined && rowKey(row) === rowKey({ change, task })
@@ -221,7 +220,7 @@ function Board(props: {
     }
   }
 
-  const send = async (scope: "next" | "all" | "archive" | "update", current: Change) => {
+  const send = async (scope: "all" | "archive" | "update", current: Change) => {
     const sent = await dispatchAction({
       change: current,
       scope,
@@ -239,45 +238,30 @@ function Board(props: {
     if (sent && props.panel.presentation === "fullscreen") props.panel.close()
   }
 
-  const apply = async (scope: "next" | "all") => {
+  /** a：把整張 change 交給 apply-change 執行。 */
+  const apply = async () => {
     const current = selected()
     if (!current) return
     if (running()) {
       toast("執行中，請稍候", "warning")
       return
     }
-
-    if (scope === "all") {
-      const confirmed = await context.ui.dialog.confirm({
-        title: "整張做完？",
-        message: `${current.name}：${current.total} 個任務全部執行？`,
-        label: { confirm: "開始", cancel: "取消" },
-      })
-      if (!confirmed) {
-        props.panel.focus()
-        return
-      }
+    if (!current.next) {
+      toast(current.total === 0 ? "尚無任務，用 openspec-propose" : "沒有未完成任務", "info")
+      return
     }
 
-    await send(scope, current)
-  }
-
-  /** v：停在任務列時顯示該任務的完整內文，停在標題列時顯示下一個任務。 */
-  const detail = async () => {
-    const current = selected()
-    if (!current) return
-    const task = selectedTask()
-    if (task) {
-      await context.ui.dialog.alert({ title: `${current.name} · ${task.id}`, message: task.title })
+    const confirmed = await context.ui.dialog.confirm({
+      title: "整張做完？",
+      message: `${current.name}：${current.total} 個任務全部執行？`,
+      label: { confirm: "開始", cancel: "取消" },
+    })
+    if (!confirmed) {
       props.panel.focus()
       return
     }
-    if (!current.next) {
-      toast(emptyLabel(current) ?? "沒有未完成任務", "info")
-      return
-    }
-    await context.ui.dialog.alert({ title: `${current.name} · ${current.next.id}`, message: current.next.title })
-    props.panel.focus()
+
+    await send("all", current)
   }
 
   /** u：把這張 change 送進 update-change 流程改規劃。 */
@@ -309,17 +293,17 @@ function Board(props: {
       toast("執行中，請稍候", "warning")
       return
     }
-    if (current.total === 0 || current.done !== current.total) {
-      toast(`還有 ${current.total - current.done} 個任務未完成`, "warning")
-      return
-    }
 
+    // 未完成也允許封存，確認框會列出剩餘任務數。
     const confirmed = await context.ui.dialog.confirm({
       title: "封存 change？",
-      message: `${current.name}：移到 archive 並更新主 spec？`,
+      message: archivePrompt(current),
       label: { confirm: "封存", cancel: "取消" },
     })
-    if (!confirmed) return
+    if (!confirmed) {
+      props.panel.focus()
+      return
+    }
 
     await send("archive", current)
   }
@@ -361,14 +345,12 @@ function Board(props: {
         bind: "r",
         run: () => void props.reload().then(() => toast("已重新載入", "info")),
       },
-      { id: "openspec-board.next-task", bind: "n", run: () => void apply("next") },
-      { id: "openspec-board.detail", bind: "v", run: () => void detail() },
       {
         id: "openspec-board.update",
         bind: "u",
         run: () => void update(),
       },
-      { id: "openspec-board.all-tasks", bind: "a", run: () => void apply("all") },
+      { id: "openspec-board.all-tasks", bind: "a", run: () => void apply() },
       { id: "openspec-board.archive", bind: "x", run: () => void archive() },
       { id: "openspec-board.close", bind: "q,escape", run: () => props.panel.close() },
     ],
@@ -377,8 +359,6 @@ function Board(props: {
       "openspec-board.down",
       "openspec-board.toggle-tasks",
       "openspec-board.reload",
-      "openspec-board.next-task",
-      "openspec-board.detail",
       "openspec-board.update",
       "openspec-board.all-tasks",
       "openspec-board.archive",
@@ -496,7 +476,7 @@ function Board(props: {
       </scrollbox>
       <box flexDirection="column" flexShrink={0}>
         {line("─".repeat(width()), "#5a5f7a")}
-        <text fg={context.theme.text.muted} wrapMode="word">   v 全文   n 下一個   u 更新   a 整張   x 封存</text>
+        <text fg={context.theme.text.muted} wrapMode="word">   a 執行   u 更新   x 封存</text>
         <text fg={context.theme.text.muted} wrapMode="word">   Enter 展開/收合   j/k ↑↓ 移動   r 重新載入   q/Esc 關閉</text>
       </box>
     </box>

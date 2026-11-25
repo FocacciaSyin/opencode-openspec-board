@@ -55,7 +55,7 @@
 
 ### Requirement: GUI 顯示完整任務並依 location 更新
 
-GUI SHALL 顯示總進度、各 change 完成數及任務完成狀態；每張預設顯示前 3 項，提供展開／收合與下一項全文。資料 SHALL 經由 server RPC 取得，事件須區分 directory 與 workspace。
+GUI SHALL 顯示總進度、各 change 完成數及任務完成狀態；每張預設顯示前 3 項，提供展開／收合。資料 SHALL 經由 server RPC 取得，事件須區分 directory 與 workspace。
 
 #### Scenario: 任務或設定變更
 
@@ -69,12 +69,17 @@ GUI SHALL 顯示總進度、各 change 完成數及任務完成狀態；每張�
 
 ### Requirement: GUI 操作使用既有 skill 並防止誤送
 
-GUI SHALL 提供只做下一項、更新規劃、全部執行與封存；查看下一項僅顯示內文，不送出工作。執行動作 SHALL 使用與 TUI 相同的 skill／參數，不直接修改任務或封存檔案。
+GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，皆以整張 change 名稱為參數，不提供限定單一任務的操作。執行動作 SHALL 使用與 TUI 相同的 skill／參數，不直接修改任務或封存檔案。
 
-#### Scenario: 確認與封存限制
+#### Scenario: 確認與執行限制
 
-- **WHEN** 使用者選擇更新規劃、全部執行或封存
-- **THEN** 先要求確認；只有有任務且全部完成的 change 可以封存
+- **WHEN** 使用者選擇執行、更新規劃或封存
+- **THEN** 先要求確認；執行只允許仍有未完成任務的 change
+
+#### Scenario: 封存未完成的 change
+
+- **WHEN** 使用者對仍有未完成任務或尚無任務的 change 選擇封存
+- **THEN** 允許封存；確認框須列出剩餘未完成任務數，由使用者決定是否繼續
 
 #### Scenario: 準備期間狀態改變
 
@@ -197,7 +202,7 @@ GUI SHALL 提供只做下一項、更新規劃、全部執行與封存；查看�
 
 ### Requirement: 任務清單沿用面板的操作範圍
 
-任務清單 SHALL 直接使用既有 `/opsx` 面板，不新增原生側邊欄區塊或全域快捷鍵。面板取得焦點時 SHALL 以 `j/k` 或方向鍵選中 change，再以 Enter 展開／收合；滑鼠 SHALL 可點擊展開控制，並選中該 change。檔案更新 SHALL 不搶回輸入焦點。既有 footer、執行、全文、更新、封存與關閉行為 SHALL 保持不變。
+任務清單 SHALL 直接使用既有 `/opsx` 面板，不新增原生側邊欄區塊或全域快捷鍵。面板取得焦點時 SHALL 以 `j/k` 或方向鍵選中 change，再以 Enter 展開／收合；滑鼠 SHALL 可點擊展開控制，並選中該 change。檔案更新 SHALL 不搶回輸入焦點。既有 footer、執行、更新、封存與關閉行為 SHALL 保持不變。
 
 #### Scenario: 不用滑鼠也能控制清單
 
@@ -211,7 +216,7 @@ GUI SHALL 提供只做下一項、更新規劃、全部執行與封存；查看�
 
 ### Requirement: 看板快捷鍵提示固定於底部
 
-`/opsx` 看板 SHALL 將「v 全文、n 下一個、u 更新、a 整張、x 封存」與「Enter 展開／收合、j/k 上下移動、q/Esc 關閉」提示固定在看板底部，不隨任務清單捲動；窄面板時 SHALL 換行保留提示，不裁掉按鍵。清單超過可用高度時 SHALL 可捲動，鍵盤選取的 change 標題 SHALL 保持可見，所有既有快捷鍵功能保持不變。
+`/opsx` 看板 SHALL 將「a 執行、u 更新、x 封存」與「Enter 展開／收合、j/k 上下移動、q/Esc 關閉」提示固定在看板底部，不隨任務清單捲動；窄面板時 SHALL 換行保留提示，不裁掉按鍵。清單超過可用高度時 SHALL 可捲動，鍵盤選取的 change 標題 SHALL 保持可見，所有既有快捷鍵功能保持不變。
 
 #### Scenario: 長清單中仍可看到底部提示
 
