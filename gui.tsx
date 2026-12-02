@@ -16,7 +16,21 @@ export default Plugin.define({
     let refresh = async (_force = false): Promise<void> => {}
     const open = () => {
       const session = context.sessions.current()
-      if (session) context.layout.open(`${context.id}:board`, session)
+      if (!session) {
+        context.toast.show({ title: "請先進入一個 session", variant: "default" })
+        return
+      }
+      const key = `${context.id}:board`
+      // select 會把面板加到側欄並選取；open 預設可能只重用 preview 插槽。
+      context.layout.open(key, session, { tab: "select" })
+      // 面板註冊或 host key 不相容時不會拋錯，這裡留一次可見的失敗訊號。
+      setTimeout(() => {
+        try {
+          if (context.layout.state(key, session) !== "closed") return
+          console.error("[openspec-board] panel did not open", { id: context.id, key })
+          context.toast.show({ title: "無法開啟 OpenSpec 面板，請重開 Desktop 後再試", variant: "default" })
+        } catch {}
+      }, 250)
     }
 
     createKeyed(() => {
