@@ -96,6 +96,25 @@ GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，�
 - **WHEN** GUI 看板取得焦點且有展開的 change，使用者按 `c`
 - **THEN** 所有展開的任務清單收合，不送出工作
 
+### Requirement: 同一 change 的動作互斥
+
+看板 SHALL 在送出 apply、update 或 archive 前，於 OpenSpec root 的 `openspec/.board-locks/` 為該 change 取得鎖；另一個 session 已持有時 SHALL 拒絕送出並提示持有者。鎖 SHALL 在送出結束後釋放，超過 30 分鐘未釋放 SHALL 視為過期並可被接手。鎖檔 SHALL 不得放在 `openspec/changes/` 下，以免觸發看板更新。
+
+#### Scenario: 兩個 session 同時操作同一 change
+
+- **WHEN** session A 已持有某 change 的鎖，session B 對同一 change 送出動作
+- **THEN** session B 不送出，顯示該 change 正由另一個 session 執行
+
+#### Scenario: 崩潰後接手
+
+- **WHEN** 鎖的建立時間已超過 30 分鐘
+- **THEN** 下一個 session 可清除並接手該鎖，不需要手動刪檔
+
+#### Scenario: 確認後任務已變更
+
+- **WHEN** 使用者在 TUI 確認後、送出前，`tasks.md` 已被其他人修改
+- **THEN** 不送出動作，提示重新確認
+
 ### Requirement: opsx 面板顯示所有任務與完成進度
 
 `/opsx` 右側看板 SHALL 先顯示目前專案所有未封存 change 的完成數／總任務數、整體進度量表（含剩餘比例），以及各 change 的完成數／總任務數與量表。change SHALL 依「未完成優先、空 change 次之、全部完成沉底」排序，同組依最近修改時間與名稱排序。看板 SHALL 顯示跨 change 的第一個未完成任務與 `g` 快速跳轉，並提供 `f` 切換只看未完成。任務清單 SHALL 預設收合；使用者展開某張 change 後，才顯示該 change 的全部已完成與未完成 tasks，保留 `tasks.md` 原始順序、任務編號與標題，分別使用 `[x]` 與 `[ ]` 標示；未開啟篩選時不得只顯示 next 或篩選未完成任務，也不得要求使用者到另一個原生側邊欄尋找。

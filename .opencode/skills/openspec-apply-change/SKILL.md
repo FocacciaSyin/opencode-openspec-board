@@ -66,7 +66,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    - If `state: "blocked"`: show the message and pause implementation.
      - If `missingArtifacts` is non-empty: suggest completing the missing artifacts. Run `openspec status --change "<name>" --json`, select the next `ready` artifact (not `skipped` or `blocked`), and use `openspec instructions "<artifact-id>" --change "<name>" --json` for its rules and template. Keep the selected `--store <id>` on both commands.
      - Otherwise, follow the CLI instruction to create or repair the schema-configured tracking file from existing planning artifacts. Do not assume another artifact is ready or start implementation while blocked.
-   - If `state: "all_done"`: report that all tracked tasks are complete and suggest review or verification as appropriate before archiving
+   - If `state: "all_done"`: report that all tracked tasks are complete and point at `/openspec-verify-change` before archiving
    - Otherwise: proceed to implementation
 
    Treat `context` as a required prompt-level input. Read and consider it, and
@@ -102,6 +102,11 @@ In both branches, never create the root as a side effect: do not run `openspec i
    - Remaining tasks overview
    - Dynamic instruction from CLI
 
+   When the OpenCode OpenSpec board is available, `/opsx` shows this same
+   progress: `g` jumps to the first pending task across all changes, and `f`
+   filters to unfinished changes only. Point the user at it when they ask where
+   things stand.
+
 6. **Implement tasks (loop until done or blocked)**
 
    For each pending task:
@@ -125,7 +130,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    Display:
    - Tasks completed this session
    - Overall progress: "N/M tasks complete"
-   - If all done: report that tracked tasks are complete and suggest review or verification as appropriate before archiving
+   - If all done: report that tracked tasks are complete and point at `/openspec-verify-change` before archiving
    - If paused: explain why and wait for guidance
 
 **Output During Implementation**
@@ -156,8 +161,9 @@ Working on task 4/7: <task description>
 - [x] Task 2
 ...
 
-All tracked tasks are complete. Review or verify the change as appropriate
-before archiving. You can archive this change with `/openspec-archive-change`.
+All tracked tasks are complete. Run `/openspec-verify-change` to validate the
+specs and project checks before archiving; once that reports archive-ready, use
+`/openspec-archive-change`.
 ```
 
 **Output On Pause (Issue Encountered)**
@@ -192,6 +198,7 @@ What would you like to do?
 - Only mark a task `- [x]` when its specified behavior is fully implemented, not when it is partially done or deferred
 - Use contextFiles from CLI output, don't assume specific file names
 - Use each task's sourcePath and line to update its exact checkbox
+- Read progress from `openspec status`/`instructions` and the `tasks.md` paths they return; do not walk `openspec/changes/` to build your own task list - `/opsx` already renders it, and a hand-built list drifts from the CLI's count
 - Do not use context or operation guidance as proof that a task is complete
 - Apply relevant project context; report conflicts with controlling workflow inputs
 - Consider every guidance entry; explain any inapplicable or conflicting advice

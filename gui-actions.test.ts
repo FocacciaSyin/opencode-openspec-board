@@ -1,9 +1,21 @@
 import { strict as assert } from "node:assert"
-import { test } from "node:test"
-import type { Change, DispatchOptions } from "./board.ts"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, test } from "node:test"
+import { acquireLock, type Change, type DispatchOptions } from "./board.ts"
 import { openBoard, runGuiAction } from "./gui-actions.ts"
 
+const roots: string[] = []
+
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
+
 function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "gui-action-"))
+  mkdirSync(join(root, "openspec"), { recursive: true })
+  roots.push(root)
   const tasks = [{ id: "1.1", title: "第一項", done: false }]
   let change: Change | undefined = { name: "alpha", tasks, done: 0, total: 1, next: tasks[0], mtime: 1 }
   const sent: unknown[] = []
@@ -20,14 +32,14 @@ function fixture() {
     location: { skill: { sync: () => sync(), list: () => skills.map((id) => ({ id })) } },
   }
   const client = { session: { prompt: async (input: unknown) => { sent.push(input) } } }
-  const session = { key: activeKey, id: "session-a", pending: false, location: { directory: "/project" }, server: { data, client } }
+  const session = { key: activeKey, id: "session-a", pending: false, location: { directory: root }, server: { data, client } }
   const context = {
     sessions: { current: () => ({ key: activeKey }) },
     dialogs: { confirm: (input: unknown) => confirm(input) },
     toast: { show: ({ title }: { title: string }) => { notes.push(title) } },
   }
   return {
-    sent, notes, session,
+    sent, notes, session, root,
     run: (scope: DispatchOptions["scope"]) => runGuiAction(
       context as unknown as Parameters<typeof runGuiAction>[0],
       session as unknown as Parameters<typeof runGuiAction>[1],
@@ -126,6 +138,24 @@ test("確認後任務變動時阻止封存", async () => {
   f.setRefresh(async () => { f.setChange({ ...f.getChange(), done: 1, next: undefined, mtime: 2 }) })
   assert.equal(await f.run("archive"), false)
   assert.equal(f.sent.length, 0)
+})
+
+// 另一個 session 已持有同一 change 時不得送出。
+test("lock 被其他 session 持有時阻止送出", async () => {
+  const f = fixture()
+  const held = acquireLock(f.root, "alpha", { session: "server\nsession-b", pid: 1, at: Date.now() })
+  assert.equal(held.ok, true)
+  assert.equal(await f.run("all"), false)
+  assert.equal(f.sent.length, 0)
+  assert.ok(f.notes.some((title) => title.includes("另一個 session") || title.includes("session-b")))
+})
+
+// 送出行程結束後必須釋放 lock，讓下一個 session 可以接手。
+test("送出後釋放 lock", async () => {
+  const f = fixture()
+  assert.equal(await f.run("all"), true)
+  const next = acquireLock(f.root, "alpha", { session: "server\nsession-b", pid: 1, at: Date.now() })
+  assert.equal(next.ok, true)
 })
 
 // 送出遭拒時保留 skill 與參數供手動接續，不宣告成功。

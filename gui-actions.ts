@@ -1,5 +1,5 @@
 import type { Context, SessionRef } from "@opencode/plugin/gui"
-import { archivePrompt, dispatchAction, type Change, type DispatchOptions } from "./board.ts"
+import { acquireLock, archivePrompt, dispatchAction, releaseLock, type Change, type DispatchOptions } from "./board.ts"
 
 /** 開啟看板；沒有 session 或 host 沒真的開起來時提供可見提示。 */
 export function openBoard<S>(context: {
@@ -81,21 +81,32 @@ export async function runGuiAction(
       notify("session 或 change 狀態已變更，未送出操作", "warning")
       return false
     }
-    return await dispatchAction({
-      change,
-      scope,
-      notify,
-      send: async (skill, text) => {
-        await data.location.skill.sync(location)
-        if (!available() || !data.location.skill.list(location).some((item) => item.id === skill)) {
-          throw new Error("目前無法使用此 skill")
-        }
-        // 不只依賴事件快取：確認期間 tasks.md 可能已變更但通知尚未抵達。
-        await refresh()
-        if (!available() || !unchanged(current())) throw new Error("session 或 change 狀態已變更")
-        await client.session.prompt({ sessionID: id, text, skills: [{ id: skill }] })
-      },
-    })
+    const root = location.directory
+    const owner = { session: key, pid: process.pid, at: Date.now() }
+    const lock = acquireLock(root, change.name, owner)
+    if (lock.ok === false) {
+      notify(`change 正由 ${lock.holder.session} 執行，請稍後再試`, "warning")
+      return false
+    }
+    try {
+      return await dispatchAction({
+        change,
+        scope,
+        notify,
+        send: async (skill, text) => {
+          await data.location.skill.sync(location)
+          if (!available() || !data.location.skill.list(location).some((item) => item.id === skill)) {
+            throw new Error("目前無法使用此 skill")
+          }
+          // 不只依賴事件快取：確認期間 tasks.md 可能已變更但通知尚未抵達。
+          await refresh()
+          if (!available() || !unchanged(current())) throw new Error("session 或 change 狀態已變更")
+          await client.session.prompt({ sessionID: id, text, skills: [{ id: skill }] })
+        },
+      })
+    } finally {
+      releaseLock(root, change.name, owner.session)
+    }
   } catch {
     notify("無法準備操作，請重新整理後再試", "warning")
     return false

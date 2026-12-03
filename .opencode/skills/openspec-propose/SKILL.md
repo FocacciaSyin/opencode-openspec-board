@@ -162,6 +162,7 @@ After completing all artifacts, summarize:
 - The schema defines what each artifact should contain - follow it
 - Read dependency artifacts for context before creating new ones
 - Use `template` as the structure for your output file - fill in its sections
+- When you write a checkbox-style `tasks.md` (the default spec-driven tasks artifact), keep every task at column 0 as `- [ ] <id> <title>` (for example `- [ ] 1.1 登入表單`): a `-` bullet, one space after `]`, then the id, then a non-empty title. No `*` bullets, no indented sub-bullets, no `- [ ]` line without an id and title, and no custom markers (`[-]`, `[~]`) - only `[ ]`, `[x]` and `[X]`. The `/opsx` board anchors its parse at the start of the line, so an indented or `*` task never appears there.
 - **IMPORTANT**: `context` and `rules` are constraints for YOU, not content for the file
   - Do NOT copy `<context>`, `<rules>`, `<project_context>` blocks into the artifact
   - These guide what you write, but should never appear in the output

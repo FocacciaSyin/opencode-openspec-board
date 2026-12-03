@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, watch, writeFileSync, type FSWatcher } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
 export type Task = {
@@ -528,6 +528,64 @@ export function nextUp(changes: readonly Change[]): { change: Change; task: Task
 /** 只看未完成：保留未完成與空 change，隱藏全部完成的 change。 */
 export function openChanges(changes: readonly Change[]): Change[] {
   return changes.filter((change) => change.total === 0 || change.done < change.total)
+}
+
+/** 跨 session 的動作鎖：避免兩個入口同時對同一 change 送出 apply/archive。 */
+export type LockOwner = { session: string; pid: number; at: number }
+export type LockResult = { ok: true } | { ok: false; holder: LockOwner }
+
+// shortcut: 租約制、agent 不續租，超過 TTL 即允許接手。
+const LOCK_TTL_MS = 30 * 60_000
+
+export function lockPath(root: string, change: string): string {
+  return join(root, "openspec", ".board-locks", `${encodeURIComponent(change)}.json`)
+}
+
+function readOwner(file: string): LockOwner | undefined {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"))
+    if (typeof value !== "object" || value === null) return undefined
+    const holder = value as Partial<LockOwner>
+    if (typeof holder.session !== "string" || typeof holder.pid !== "number" || typeof holder.at !== "number") return undefined
+    return { session: holder.session, pid: holder.pid, at: holder.at }
+  } catch {
+    return undefined
+  }
+}
+
+/** 原子建立 lock；壞檔或超過 TTL 視為可接手，清掉後重試一次。 */
+export function acquireLock(root: string, change: string, owner: LockOwner, now = Date.now()): LockResult {
+  const file = lockPath(root, change)
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+  } catch {
+    return { ok: false, holder: owner }
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(file, JSON.stringify(owner), { flag: "wx" })
+      return { ok: true }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== "EEXIST") return { ok: false, holder: readOwner(file) ?? owner }
+      const holder = readOwner(file)
+      if (!holder || now - holder.at > LOCK_TTL_MS) {
+        // Windows 上開著的檔案無法刪除；刪不掉就讓 TTL 接手。
+        try { unlinkSync(file) } catch {}
+        continue
+      }
+      return { ok: false, holder }
+    }
+  }
+  return { ok: false, holder: readOwner(file) ?? owner }
+}
+
+/** 只釋放自己的 lock；別人的 session 或已消失的檔案都直接忽略。 */
+export function releaseLock(root: string, change: string, session: string): void {
+  const file = lockPath(root, change)
+  const holder = readOwner(file)
+  if (!holder || holder.session !== session) return
+  try { unlinkSync(file) } catch {}
 }
 
 /** 面板動作對應的 OpenSpec skill。 */

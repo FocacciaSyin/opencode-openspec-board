@@ -7,6 +7,7 @@ import { existsSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
+  acquireLock,
   boardRows,
   charWidth,
   createRootResolver,
@@ -17,6 +18,7 @@ import {
   loadBoard,
   nextUp,
   openChanges,
+  releaseLock,
   startsTaskGroup,
   resolveSelection,
   retainExpanded,
@@ -102,6 +104,7 @@ function Board(props: {
   expanded: () => ReadonlySet<string>
   toggle: (name: string) => void
   collapse: () => void
+  lockRoot: () => string
   reload: () => Promise<void>
 }) {
   const context = usePlugin()
@@ -220,21 +223,45 @@ function Board(props: {
   }
 
   const send = async (scope: "all" | "archive" | "update", current: Change) => {
-    const sent = await dispatchAction({
-      change: current,
-      scope,
-      send: (skill, text) =>
-        context.client.session
-          .prompt({
-            sessionID: props.panel.sessionID,
-            text,
-            skills: [{ id: skill } as never],
-          })
-          .then(() => undefined),
-      notify: (message, variant) => toast(message, variant),
-    })
+    // 另一個入口（TUI／GUI／其他視窗）可能同時對同一 change 送出。
+    const owner = { session: props.panel.sessionID, pid: process.pid, at: Date.now() }
+    const lock = acquireLock(props.lockRoot(), current.name, owner)
+    if (lock.ok === false) {
+      toast(`change 正由 ${lock.holder.session} 執行，請稍後再試`, "warning")
+      return
+    }
+    try {
+      // 確認期間 tasks.md 可能已被改動；送出前以磁碟現況再驗一次。
+      const latest = (() => {
+        try {
+          const next = loadBoard(props.lockRoot())
+          return next.kind === "ready" ? next.changes.find((item) => item.name === current.name) : undefined
+        } catch {
+          return undefined
+        }
+      })()
+      if (!latest || latest.mtime !== current.mtime || (scope === "all" && !latest.next)) {
+        toast("change 已變更，請重新確認", "warning")
+        return
+      }
+      const sent = await dispatchAction({
+        change: current,
+        scope,
+        send: (skill, text) =>
+          context.client.session
+            .prompt({
+              sessionID: props.panel.sessionID,
+              text,
+              skills: [{ id: skill } as never],
+            })
+            .then(() => undefined),
+        notify: (message, variant) => toast(message, variant),
+      })
 
-    if (sent && props.panel.presentation === "fullscreen") props.panel.close()
+      if (sent && props.panel.presentation === "fullscreen") props.panel.close()
+    } finally {
+      releaseLock(props.lockRoot(), current.name, owner.session)
+    }
   }
 
   /** a：把整張 change 交給 apply-change 執行。 */
@@ -560,6 +587,7 @@ export default disabled()
       setup(context) {
         const baseDir = context.location?.directory ?? process.cwd()
         const [dir, setDir] = createSignal(baseDir)
+        const [boardRoot, setBoardRoot] = createSignal(baseDir)
         const [state, setState] = createSignal<BoardState>({ kind: "no-openspec" })
         const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
         const resolver = createRootResolver()
@@ -607,6 +635,7 @@ export default disabled()
           }
 
           updateState(loadBoard(root.path))
+          setBoardRoot(root.path)
           stopWatching()
           stopChanges = watchBoard(root.path, () => {
             if (sameDir(target, dir())) updateState(loadBoard(root.path))
@@ -626,6 +655,7 @@ export default disabled()
           stopWatching()
           updateState({ kind: "no-openspec" })
           setDir(next)
+          setBoardRoot(next)
           watchDir(next)
           void boot(next)
         }
@@ -717,7 +747,7 @@ export default disabled()
           append: "session.panel",
           render: (panel) => (
             <Show when={panel.name === PANEL_NAME}>
-              <Board panel={panel} state={() => sessionState(panel.sessionID)} follow={follow} expanded={expanded} toggle={toggleTasks} collapse={collapseTasks} reload={reload} />
+              <Board panel={panel} state={() => sessionState(panel.sessionID)} follow={follow} expanded={expanded} toggle={toggleTasks} collapse={collapseTasks} lockRoot={boardRoot} reload={reload} />
             </Show>
           ),
         })

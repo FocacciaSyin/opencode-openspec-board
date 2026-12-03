@@ -139,6 +139,8 @@ ln -s "<這個 repo 的絕對路徑>" ~/.config/opencode/plugins/openspec-board
 
 自動化資料／操作測試與套件安裝驗證不能取代 Desktop／TUI 的實際互動驗收；未執行者須另外列為缺口。
 
+> shortcut: `.opencode/skills/openspec-*` 是 `openspec init` 的生成物（`generatedBy: 1.15.0`）。本 repo 對 apply／propose 的手改會在 `openspec update` 後被覆寫或搬到 `.agents/skills/`；升級 CLI 前先確認差異。
+
 ## 原理
 
 - `openspec context --json` 取得真正的 OpenSpec root（支援 store 設定的專案）。
