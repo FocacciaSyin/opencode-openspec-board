@@ -92,6 +92,15 @@ export default Plugin.define({
     })
 
     context.add(Command, { id: "open", title: "OpenSpec 任務看板", group: "OpenSpec", slash: { name: "opsx" }, run: open })
+    context.add(Command, {
+      id: "collapse",
+      title: "收合所有任務",
+      group: "OpenSpec",
+      bind: "c",
+      scope: ".opsx-board",
+      hidden: true,
+      run: () => { setExpanded(new Set<string>()) },
+    })
     context.add(MenuItem, { menu: "session.panel", id: "board", title: "OpenSpec 任務看板", icon: "file-tree", run: open })
     context.add(ComposerPill, {
       id: "progress",
@@ -143,9 +152,10 @@ export default Plugin.define({
         })
 
         return (
-          <section class="opsx-board" aria-label="OpenSpec 任務看板">
+          <section class="opsx-board" aria-label="OpenSpec 任務看板" tabIndex={0}>
             <header class="opsx-row">
               <h2>OpenSpec Tasks</h2>
+              <span class="opsx-hint">c 收合</span>
               <ui.Button size="small" variant="ghost" busy={loading()} onClick={() => void refresh(true)}>重新整理</ui.Button>
             </header>
             <Show when={state().kind === "ready"}><p>{formatFooter(state())}</p></Show>
@@ -183,6 +193,7 @@ export default Plugin.define({
       .opsx-board{height:100%;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px;color:inherit;font:inherit}
       .opsx-board h2,.opsx-board h3,.opsx-board p{margin:0;font-size:inherit}.opsx-board h2,.opsx-board h3{font-weight:600}
       .opsx-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.opsx-row h3{min-width:0;overflow-wrap:anywhere}.opsx-row>span{white-space:nowrap}
+      .opsx-hint{color:color-mix(in srgb,currentColor 55%,transparent);font-size:11px}
       .opsx-list{overflow:auto;min-height:0;flex:1}.opsx-change{padding:12px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
       .opsx-tasks{list-style:none;padding:0;margin:12px 0}.opsx-tasks li{display:flex;gap:8px;margin:8px 0}.opsx-tasks li>span:last-child{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.opsx-tasks li.opsx-group-start{margin-top:12px;padding-top:12px;border-top:1px dashed color-mix(in srgb,currentColor 18%,transparent)}
       .opsx-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
