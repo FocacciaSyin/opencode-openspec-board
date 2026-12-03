@@ -1,8 +1,8 @@
 /** @jsxImportSource solid-js */
 import { Command, ComposerPill, MenuItem, Panel, Plugin, Style, createKeyed } from "@opencode/plugin/gui"
 import { For, Show, createSignal, onCleanup } from "solid-js"
-import { formatFooter, startsTaskGroup, type BoardState, type Change, type DispatchOptions } from "./board.ts"
-import { runGuiAction } from "./gui-actions.ts"
+import { formatFooter, gauge, nextUp, openChanges, startsTaskGroup, type BoardState, type Change, type DispatchOptions } from "./board.ts"
+import { openBoard, runGuiAction } from "./gui-actions.ts"
 import { BoardRpc } from "./rpc.ts"
 
 export default Plugin.define({
@@ -13,25 +13,29 @@ export default Plugin.define({
     const [loading, setLoading] = createSignal(false)
     const [sending, setSending] = createSignal(false)
     const [expanded, setExpanded] = createSignal(new Set<string>())
+    const [onlyOpen, setOnlyOpen] = createSignal(false)
+    let directory = ""
     let refresh = async (_force = false): Promise<void> => {}
-    const open = () => {
-      const session = context.sessions.current()
-      if (!session) {
-        context.toast.show({ title: "請先進入一個 session", variant: "default" })
-        return
+
+    // GUI 重開後保留展開狀態；以專案目錄區分，換專案不互相污染。
+    const storageKey = (dir: string) => `openspec-board:expanded:${dir}`
+    const loadExpanded = (dir: string): Set<string> => {
+      if (!dir || typeof localStorage === "undefined") return new Set()
+      try {
+        const raw = localStorage.getItem(storageKey(dir))
+        const names: unknown = raw ? JSON.parse(raw) : []
+        return new Set(Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [])
+      } catch {
+        return new Set()
       }
-      const key = `${context.id}:board`
-      // select 會把面板加到側欄並選取；open 預設可能只重用 preview 插槽。
-      context.layout.open(key, session, { tab: "select" })
-      // 面板註冊或 host key 不相容時不會拋錯，這裡留一次可見的失敗訊號。
-      setTimeout(() => {
-        try {
-          if (context.layout.state(key, session) !== "closed") return
-          console.error("[openspec-board] panel did not open", { id: context.id, key })
-          context.toast.show({ title: "無法開啟 OpenSpec 面板，請重開 Desktop 後再試", variant: "default" })
-        } catch {}
-      }, 250)
     }
+    const saveExpanded = (value: ReadonlySet<string>) => {
+      if (!directory || typeof localStorage === "undefined") return
+      try {
+        localStorage.setItem(storageKey(directory), JSON.stringify([...value]))
+      } catch {}
+    }
+    const open = () => openBoard(context)
 
     createKeyed(() => {
       const session = context.sessions.current()
@@ -43,8 +47,9 @@ export default Plugin.define({
       }
     }, (target) => {
       setSessionKey(target.key)
+      directory = target.location.directory
       setState({ kind: "no-openspec" })
-      setExpanded(new Set<string>())
+      setExpanded(loadExpanded(directory))
       const controller = new AbortController()
       let request = 0
       const read = async (force = false) => {
@@ -85,6 +90,7 @@ export default Plugin.define({
         left.location.directory === right.location.directory && left.location.workspaceID === right.location.workspaceID,
       otherwise: () => {
         setSessionKey("")
+        directory = ""
         setState({ kind: "no-openspec" })
         setExpanded(new Set<string>())
         setLoading(false)
@@ -99,7 +105,11 @@ export default Plugin.define({
       bind: "c",
       scope: ".opsx-board",
       hidden: true,
-      run: () => { setExpanded(new Set<string>()) },
+      run: () => {
+        const next = new Set<string>()
+        setExpanded(next)
+        saveExpanded(next)
+      },
     })
     context.add(MenuItem, { menu: "session.panel", id: "board", title: "OpenSpec 任務看板", icon: "file-tree", run: open })
     context.add(ComposerPill, {
@@ -122,6 +132,8 @@ export default Plugin.define({
           const current = state()
           return props.session.key === sessionKey() && current.kind === "ready" ? current.changes : []
         }
+        const visible = () => onlyOpen() ? openChanges(changes()) : changes()
+        const upcoming = () => nextUp(changes())
         const message = () => {
           const current = state()
           return current.kind === "unresolved" ? current.message
@@ -144,27 +156,42 @@ export default Plugin.define({
             setSending(false)
           }
         }
-        const toggle = (name: string) => setExpanded((previous) => {
-          const next = new Set(previous)
+        const toggle = (name: string) => {
+          const next = new Set(expanded())
           if (next.has(name)) next.delete(name)
           else next.add(name)
-          return next
-        })
+          setExpanded(next)
+          saveExpanded(next)
+        }
 
         return (
           <section class="opsx-board" aria-label="OpenSpec 任務看板" tabIndex={0}>
             <header class="opsx-row">
               <h2>OpenSpec Tasks</h2>
+              <Show when={changes().length > 0}>
+                <ui.Button size="small" variant="ghost" onClick={() => setOnlyOpen((value) => !value)}>
+                  {onlyOpen() ? "顯示全部" : "只看未完成"}
+                </ui.Button>
+              </Show>
               <span class="opsx-hint">c 收合</span>
               <ui.Button size="small" variant="ghost" busy={loading()} onClick={() => void refresh(true)}>重新整理</ui.Button>
             </header>
             <Show when={state().kind === "ready"}><p>{formatFooter(state())}</p></Show>
+            <Show when={upcoming()}>
+              {(value) => <p class="opsx-hint">下一項 {value().change.name} · {value().task.id}</p>}
+            </Show>
+            <Show when={onlyOpen() && !upcoming()}><p class="opsx-hint">沒有未完成的 change</p></Show>
             <Show when={!loading()} fallback={<ui.Loader />}>
               <div class="opsx-list">
                 <Show when={message()}><p role="status">{message()}</p></Show>
-                <For each={changes()}>{(change) => (
+                <For each={visible()}>{(change) => (
                   <article class="opsx-change" aria-label={change.name}>
                     <div class="opsx-row"><h3>{change.name}</h3><span>{change.done}/{change.total}</span></div>
+                    <Show when={change.total > 0}>
+                      <div class="opsx-progress" role="progressbar" aria-valuemin={0} aria-valuemax={change.total} aria-valuenow={change.done}>
+                        <span style={{ width: `${gauge(change.done, change.total, 100).percent}%` }} />
+                      </div>
+                    </Show>
                     <Show when={change.total === 0}><p>尚無任務</p></Show>
                     <ul class="opsx-tasks">
                       <For each={expanded().has(change.name) ? change.tasks : change.tasks.slice(0, 3)}>{(task, index) => (
@@ -194,6 +221,8 @@ export default Plugin.define({
       .opsx-board h2,.opsx-board h3,.opsx-board p{margin:0;font-size:inherit}.opsx-board h2,.opsx-board h3{font-weight:600}
       .opsx-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.opsx-row h3{min-width:0;overflow-wrap:anywhere}.opsx-row>span{white-space:nowrap}
       .opsx-hint{color:color-mix(in srgb,currentColor 55%,transparent);font-size:11px}
+      .opsx-progress{height:4px;border-radius:2px;overflow:hidden;background:color-mix(in srgb,currentColor 18%,transparent);margin-top:6px}
+      .opsx-progress>span{display:block;height:100%;background:#a6e3a1}
       .opsx-list{overflow:auto;min-height:0;flex:1}.opsx-change{padding:12px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
       .opsx-tasks{list-style:none;padding:0;margin:12px 0}.opsx-tasks li{display:flex;gap:8px;margin:8px 0}.opsx-tasks li>span:last-child{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.opsx-tasks li.opsx-group-start{margin-top:12px;padding-top:12px;border-top:1px dashed color-mix(in srgb,currentColor 18%,transparent)}
       .opsx-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}

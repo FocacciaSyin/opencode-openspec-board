@@ -8,16 +8,21 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   boardRows,
+  charWidth,
   createRootResolver,
   archivePrompt,
   dispatchAction,
   formatFooter,
   gauge,
   loadBoard,
+  nextUp,
+  openChanges,
   startsTaskGroup,
   resolveSelection,
   retainExpanded,
   rowKey,
+  textWidth,
+  wrapText,
   watchBoard,
   watchConfig,
   stepIndex,
@@ -51,19 +56,6 @@ function sameDir(left: string, right: string): boolean {
     return process.platform === "win32" ? fixed.toLowerCase() : fixed
   }
   return normalize(left) === normalize(right)
-}
-
-/** CJK 字元在終端佔兩欄；對齊與截斷都以顯示寬度計算。 */
-function charWidth(char: string): number {
-  const code = char.codePointAt(0) ?? 0
-  return (code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) ||
-    (code >= 0xff00 && code <= 0xff60) ? 2 : 1
-}
-
-function textWidth(value: string): number {
-  let width = 0
-  for (const char of value) width += charWidth(char)
-  return width
 }
 
 /** 依終端寬度截斷，避免長標題換行把版面撐開。 */
@@ -115,18 +107,21 @@ function Board(props: {
   const context = usePlugin()
   // 以列的 key 記住選取位置，檔案重新載入或展開／收合時仍停在同一張 change 或同一個任務。
   const [selectedKey, setSelectedKey] = createSignal<string>()
+  const [onlyOpen, setOnlyOpen] = createSignal(false)
   let lastIndex = 0
   let list: ScrollBoxRenderable | undefined
 
   createEffect(() => props.follow(props.panel.sessionID))
-  // 面板沒拿到焦點時 j/k 會被打字區吃掉，開面板就先搶回來
+  // 面板沒拿到焦點時方向鍵會被打字區吃掉，開面板就先搶回來
   props.panel.focus()
 
   const changes = (): Change[] => {
     const current = props.state()
     return current.kind === "ready" ? current.changes : []
   }
-  const rows = createMemo(() => boardRows(changes(), props.expanded()))
+  const visible = (): Change[] => onlyOpen() ? openChanges(changes()) : changes()
+  const upcoming = () => nextUp(visible())
+  const rows = createMemo(() => boardRows(visible(), props.expanded()))
   const selectedIndex = createMemo(() => {
     lastIndex = resolveSelection(rows(), selectedKey(), lastIndex)
     return lastIndex
@@ -159,7 +154,7 @@ function Board(props: {
     context.renderer.requestRender()
   }
   createEffect(() => { props.expanded(); revealSelected() })
-  // 扣除面板邊框與左右各一欄的 paddingX。
+  // 左側留 1 欄、右側留 3 欄；width() 對齊可視內容寬度，量表與完成數一起內縮。
   const width = () => Math.max(24, props.panel.width - 6)
   const line = (text: string, fg?: string) => <text fg={fg} wrapMode="none" truncate>{fit(text, width())}</text>
   const remaining = () => {
@@ -206,7 +201,7 @@ function Board(props: {
   }
   // 完成數欄寬取所有 change 的最大值，讓各量表右緣對齊。
   const countWidth = createMemo(() =>
-    Math.max(0, ...changes().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
+    Math.max(0, ...visible().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
   const changeBar = (item: Change) => {
     if (item.total === 0) return undefined
     const count = `${item.done}/${item.total}`.padStart(countWidth())
@@ -318,7 +313,7 @@ function Board(props: {
     commands: [
       {
         id: "openspec-board.up",
-        bind: "k,up",
+        bind: "up",
         enabled: () => rows().length > 0,
         run: () => {
           setSelectedKey(rowKey(rows()[stepIndex(selectedIndex(), -1, rows().length)]))
@@ -326,7 +321,7 @@ function Board(props: {
       },
       {
         id: "openspec-board.down",
-        bind: "j,down",
+        bind: "down",
         enabled: () => rows().length > 0,
         run: () => {
           setSelectedKey(rowKey(rows()[stepIndex(selectedIndex(), 1, rows().length)]))
@@ -356,6 +351,25 @@ function Board(props: {
         },
       },
       {
+        id: "openspec-board.next-up",
+        bind: "g",
+        enabled: () => !!upcoming(),
+        // 跳到跨 change 的第一個未完成任務，必要時先展開該 change。
+        run: () => {
+          const value = upcoming()
+          if (!value) return
+          if (!props.expanded().has(value.change.name)) props.toggle(value.change.name)
+          setSelectedKey(rowKey({ change: value.change, task: value.task }))
+        },
+      },
+      {
+        id: "openspec-board.filter",
+        bind: "f",
+        enabled: () => changes().length > 0,
+        // 只看未完成；全部完成與空 change 的顯示狀態由 openChanges 決定。
+        run: () => setOnlyOpen((value) => !value),
+      },
+      {
         id: "openspec-board.reload",
         bind: "r",
         run: () => void props.reload().then(() => toast("已重新載入", "info")),
@@ -374,6 +388,8 @@ function Board(props: {
       "openspec-board.down",
       "openspec-board.toggle-tasks",
       "openspec-board.collapse-all",
+      "openspec-board.next-up",
+      "openspec-board.filter",
       "openspec-board.reload",
       "openspec-board.update",
       "openspec-board.all-tasks",
@@ -382,8 +398,31 @@ function Board(props: {
     ],
   }))
 
+  /** 底部提示依寬度換行，每個「按鍵＋說明」為不可拆單位。 */
+  const footerRows = () => {
+    const groups = [
+      ["a 執行", "u 更新", "x 封存"],
+      ["Enter 展開/收合", "c 全部收合", "g 下一項", "f 只看未完成", "↑↓ 移動", "r 重新載入", "q/Esc 關閉"],
+    ]
+    const lines: string[] = []
+    for (const row of groups) {
+      let current = ""
+      for (const group of row) {
+        const candidate = current ? `${current}   ${group}` : group
+        if (current && textWidth(candidate) > width() - 2) {
+          lines.push(`  ${current}`)
+          current = group
+        } else {
+          current = candidate
+        }
+      }
+      if (current) lines.push(`  ${current}`)
+    }
+    return lines
+  }
+
   return (
-    <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingX={1}>
+    <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingLeft={1} paddingRight={3}>
       <box flexDirection="column" flexShrink={0}>
         <box flexDirection="row" height={1} justifyContent="space-between">
           <text fg={context.theme.text.base} wrapMode="none" truncate>{fit("OpenSpec Tasks", width())}</text>
@@ -404,6 +443,16 @@ function Board(props: {
         <Show when={noTasks()}>
           <text fg={context.theme.text.muted}>尚無任務</text>
         </Show>
+        <Show when={upcoming()}>
+          {(value) => (
+            <text fg={context.theme.text.muted} wrapMode="none" truncate>
+              {fit(`下一項 ${value().change.name} · ${value().task.id}${onlyOpen() ? "   f 顯示全部" : ""}`, width())}
+            </text>
+          )}
+        </Show>
+        <Show when={onlyOpen() && !upcoming()}>
+          <text fg={context.theme.text.muted}>沒有未完成的 change</text>
+        </Show>
         {line("─".repeat(width()), "#5a5f7a")}
       </box>
       {/* shortcut: 停用離屏裁切以更新標題座標；大量任務造成延遲時改用離屏排版座標定位。 */}
@@ -416,7 +465,7 @@ function Board(props: {
         renderBefore={revealAfterLayout}
       >
         <Show when={message()}>{(text) => <text fg={context.theme.text.muted} wrapMode="word">{text()}</text>}</Show>
-        <For each={changes()}>
+        <For each={visible()}>
           {(item, position) => (
             <box
               id={`openspec-change-${item.name}`} flexDirection="column" flexShrink={0} width="100%"
@@ -476,10 +525,16 @@ function Board(props: {
                       <text fg={isSelected(item, task) ? SELECT : context.theme.text.muted} flexShrink={0}>
                         {isSelected(item, task) ? "> " : "  "}{task.done ? "[x]" : "[ ]"} {task.id}{" "}
                       </text>
-                      <text
-                        fg={isSelected(item, task) ? SELECT : task.done ? context.theme.text.muted : context.theme.text.base}
-                        flexGrow={1} flexShrink={1} minWidth={0} wrapMode="word"
-                      >{task.title}</text>
+                      <box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+                        <For each={wrapText(task.title, Math.max(8, width() - 7 - task.id.length))}>
+                          {(text) => (
+                            <text
+                              fg={isSelected(item, task) ? SELECT : task.done ? context.theme.text.muted : context.theme.text.base}
+                              wrapMode="none"
+                            >{text}</text>
+                          )}
+                        </For>
+                      </box>
                     </box>
                   </>
                 )}
@@ -490,8 +545,9 @@ function Board(props: {
       </scrollbox>
       <box flexDirection="column" flexShrink={0}>
         {line("─".repeat(width()), "#5a5f7a")}
-        <text fg={context.theme.text.muted} wrapMode="word">   a 執行   u 更新   x 封存</text>
-        <text fg={context.theme.text.muted} wrapMode="word">   Enter 展開/收合   c 全部收合   j/k ↑↓ 移動   r 重新載入   q/Esc 關閉</text>
+        <For each={footerRows()}>
+          {(row) => <text fg={context.theme.text.muted} wrapMode="none">{row}</text>}
+        </For>
       </box>
     </box>
   )

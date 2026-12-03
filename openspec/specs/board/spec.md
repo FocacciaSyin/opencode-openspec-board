@@ -51,11 +51,11 @@
 #### Scenario: TUI 操作維持不變
 
 - **WHEN** 同一套件在 TUI 載入
-- **THEN** footer、`/opsx`、`j/k`、方向鍵、`v/n/u/a/x/q/Esc` 與原有停用方式維持正常
+- **THEN** footer、`/opsx`、方向鍵、`u/a/x/q/Esc` 與原有停用方式維持正常
 
 ### Requirement: GUI 顯示完整任務並依 location 更新
 
-GUI SHALL 顯示總進度、各 change 完成數及任務完成狀態；每張預設顯示前 3 項，提供展開／收合。資料 SHALL 經由 server RPC 取得，事件須區分 directory 與 workspace。
+GUI SHALL 顯示總進度、各 change 完成數、進度條及任務完成狀態；每張預設顯示前 3 項，提供展開／收合，並顯示跨 change 的第一個未完成任務。GUI SHALL 提供「只看未完成」切換與摺疊狀態保存，重開面板後仍保留展開的 change。資料 SHALL 經由 server RPC 取得，事件須區分 directory 與 workspace。
 
 #### Scenario: 任務或設定變更
 
@@ -98,12 +98,22 @@ GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，�
 
 ### Requirement: opsx 面板顯示所有任務與完成進度
 
-`/opsx` 右側看板 SHALL 先顯示目前專案所有未封存 change 的完成數／總任務數、整體進度量表（含剩餘比例），以及各 change 的完成數／總任務數與量表。任務清單 SHALL 預設收合；使用者展開某張 change 後，才顯示該 change 的全部已完成與未完成 tasks，保留 `tasks.md` 原始順序、任務編號與標題，分別使用 `[x]` 與 `[ ]` 標示；不得只顯示 next 或篩選未完成任務，也不得要求使用者到另一個原生側邊欄尋找。
+`/opsx` 右側看板 SHALL 先顯示目前專案所有未封存 change 的完成數／總任務數、整體進度量表（含剩餘比例），以及各 change 的完成數／總任務數與量表。change SHALL 依「未完成優先、空 change 次之、全部完成沉底」排序，同組依最近修改時間與名稱排序。看板 SHALL 顯示跨 change 的第一個未完成任務與 `g` 快速跳轉，並提供 `f` 切換只看未完成。任務清單 SHALL 預設收合；使用者展開某張 change 後，才顯示該 change 的全部已完成與未完成 tasks，保留 `tasks.md` 原始順序、任務編號與標題，分別使用 `[x]` 與 `[ ]` 標示；未開啟篩選時不得只顯示 next 或篩選未完成任務，也不得要求使用者到另一個原生側邊欄尋找。
 
 #### Scenario: 預設只顯示摘要
 
 - **WHEN** 專案有兩張 change，且使用者執行 `/opsx`
-- **THEN** 看板顯示整體完成數／總數、整體量表與兩張 change 的完成數／總數與量表，不顯示任何 task 標題
+- **THEN** 看板顯示整體完成數／總數、整體量表與兩張 change 的完成數／總數與量表，不顯示任何 task 標題，未完成的 change 排在全部完成的 change 之前
+
+#### Scenario: 跳到下一個未完成任務
+
+- **WHEN** 使用者按下 `g`，且至少有一項未完成任務
+- **THEN** 游標移到跨 change 的第一個未完成任務，必要時展開該 change，不送出執行請求
+
+#### Scenario: 只看未完成
+
+- **WHEN** 使用者按下 `f`
+- **THEN** 看板隱藏全部完成的 change，再按一次恢復顯示全部；進度摘要仍以專案全部任務計算
 
 #### Scenario: 顯示混合完成狀態的任務
 
@@ -207,11 +217,11 @@ GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，�
 
 ### Requirement: 任務清單沿用面板的操作範圍
 
-任務清單 SHALL 直接使用既有 `/opsx` 面板，不新增原生側邊欄區塊或全域快捷鍵。面板取得焦點時 SHALL 以 `j/k` 或方向鍵選中 change，再以 Enter 展開／收合，並以 `c` 收合所有展開的 change；滑鼠 SHALL 可點擊展開控制，並選中該 change。檔案更新 SHALL 不搶回輸入焦點。既有 footer、執行、更新、封存與關閉行為 SHALL 保持不變。
+任務清單 SHALL 直接使用既有 `/opsx` 面板，不新增原生側邊欄區塊或全域快捷鍵。面板取得焦點時 SHALL 以方向鍵選中 change，再以 Enter 展開／收合，並以 `c` 收合所有展開的 change；滑鼠 SHALL 可點擊展開控制，並選中該 change。檔案更新 SHALL 不搶回輸入焦點。既有 footer、執行、更新、封存與關閉行為 SHALL 保持不變。
 
 #### Scenario: 不用滑鼠也能控制清單
 
-- **WHEN** 使用者在 `/opsx` 面板以 `j/k` 或方向鍵選取某張超過三項 tasks 的 change，並按 Enter
+- **WHEN** 使用者在 `/opsx` 面板以方向鍵選取某張超過三項 tasks 的 change，並按 Enter
 - **THEN** 該 change 的清單切換展開狀態，不送出任務執行請求
 
 #### Scenario: 對話輸入與既有看板不受影響
@@ -221,7 +231,7 @@ GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，�
 
 ### Requirement: 看板快捷鍵提示固定於底部
 
-`/opsx` 看板 SHALL 將「a 執行、u 更新、x 封存」與「Enter 展開／收合、c 全部收合、j/k 上下移動、q/Esc 關閉」提示固定在看板底部，不隨任務清單捲動；窄面板時 SHALL 換行保留提示，不裁掉按鍵。清單超過可用高度時 SHALL 可捲動，鍵盤選取的 change 標題 SHALL 保持可見，所有既有快捷鍵功能保持不變。
+`/opsx` 看板 SHALL 將「a 執行、u 更新、x 封存」與「Enter 展開／收合、c 全部收合、g 下一項、f 只看未完成、↑↓ 上下移動、r 重新載入、q/Esc 關閉」提示固定在看板底部，不隨任務清單捲動；窄面板時 SHALL 換行保留提示，不裁掉按鍵。清單超過可用高度時 SHALL 可捲動，鍵盤選取的 change 標題 SHALL 保持可見，所有既有快捷鍵功能保持不變。
 
 #### Scenario: 長清單中仍可看到底部提示
 

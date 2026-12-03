@@ -1,6 +1,33 @@
 import type { Context, SessionRef } from "@opencode/plugin/gui"
 import { archivePrompt, dispatchAction, type Change, type DispatchOptions } from "./board.ts"
 
+/** 開啟看板；沒有 session 或 host 沒真的開起來時提供可見提示。 */
+export function openBoard<S>(context: {
+  id: string
+  sessions: { current: () => S | undefined }
+  layout: {
+    open: (key: string, session: S, options: { tab: "select" }) => void
+    state: (key: string, session: S) => string
+  }
+  toast: { show: (input: { title: string; variant: "default" }) => void }
+}): void {
+  const session = context.sessions.current()
+  if (!session) {
+    context.toast.show({ title: "請先進入一個 session", variant: "default" })
+    return
+  }
+  const key = `${context.id}:board`
+  context.layout.open(key, session, { tab: "select" })
+  // 面板註冊或 host key 不相容時不會拋錯，這裡留一次可見的失敗訊號。
+  setTimeout(() => {
+    try {
+      if (context.layout.state(key, session) !== "closed") return
+      console.error("[openspec-board] panel did not open", { id: context.id, key })
+      context.toast.show({ title: "無法開啟 OpenSpec 面板，請重開 Desktop 後再試", variant: "default" })
+    } catch {}
+  }, 250)
+}
+
 /** 確認與非同步準備之後重檢 session、skill 與最新 change，避免送到已切換的工作。 */
 export async function runGuiAction(
   context: Pick<Context, "sessions" | "toast" | "dialogs">,

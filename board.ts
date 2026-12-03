@@ -23,6 +23,75 @@ export type BoardState =
   | { kind: "no-changes" }
   | { kind: "ready"; changes: Change[]; done: number; total: number }
 
+/** CJK 字元在終端佔兩欄；對齊與截斷都以顯示寬度計算。 */
+export function charWidth(char: string): number {
+  const code = char.codePointAt(0) ?? 0
+  return (code >= 0x2e80 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xff00 && code <= 0xff60) ? 2 : 1
+}
+
+export function textWidth(value: string): number {
+  let width = 0
+  for (const char of value) width += charWidth(char)
+  return width
+}
+
+/** 英文單字不拆、中文逐字斷行；混合內容依寬度貪婪填充。 */
+export function wrapText(value: string, width: number): string[] {
+  if (width <= 1) return [""]
+  const lines: string[] = []
+  let line = ""
+  let used = 0
+  const flush = () => {
+    lines.push(line.replace(/ +$/, ""))
+    line = ""
+    used = 0
+  }
+  const chars = [...value]
+  let index = 0
+  while (index < chars.length) {
+    const char = chars[index]
+    if (char === " ") {
+      if (used + 1 > width) flush()
+      else {
+        line += char
+        used += 1
+      }
+      index += 1
+      continue
+    }
+    const isWord = charWidth(char) === 1 && /[A-Za-z0-9_./:%,+-]/.test(char)
+    if (isWord) {
+      let word = ""
+      while (index < chars.length && charWidth(chars[index]) === 1 && /[A-Za-z0-9_./:%,+-]/.test(chars[index])) {
+        word += chars[index]
+        index += 1
+      }
+      const wordWidth = textWidth(word)
+      if (used + wordWidth > width && used > 0) flush()
+      if (wordWidth <= width) {
+        line += word
+        used += wordWidth
+      } else {
+        // 超長單字硬切，避免撐破版面。
+        for (const piece of word) {
+          if (used + 1 > width) flush()
+          line += piece
+          used += 1
+        }
+      }
+      continue
+    }
+    const charW = charWidth(char)
+    if (used + charW > width && used > 0) flush()
+    line += char
+    used += charW
+    index += 1
+  }
+  if (line) flush()
+  return lines.length > 0 ? lines : [""]
+}
+
 /** 解析結果：null 代表這個目錄根本不是 OpenSpec 專案。 */
 export type ResolvedRoot = { path: string; storeId?: string } | { unresolved: string } | null
 
@@ -308,7 +377,10 @@ export function loadBoard(dir: string): BoardState {
 
   if (changes.length === 0) return { kind: "no-changes" }
 
-  changes.sort((left, right) => right.mtime - left.mtime || left.name.localeCompare(right.name))
+  // 未完成優先、空 change 次之、全部完成沉底；同組依最近修改時間與名稱排序。
+  const rank = (change: Change) => change.total === 0 ? 1 : change.done === change.total ? 2 : 0
+  changes.sort((left, right) =>
+    rank(left) - rank(right) || right.mtime - left.mtime || left.name.localeCompare(right.name))
   return {
     kind: "ready",
     changes,
@@ -416,7 +488,7 @@ export function stepIndex(current: number, delta: number, count: number): number
   return (current + delta + count) % count
 }
 
-/** 看板上可用 j/k 選取的一列；沒有 task 代表 change 標題列。 */
+/** 看板上可用方向鍵選取的一列；沒有 task 代表 change 標題列。 */
 export type BoardRow = { change: Change; task?: Task }
 
 /** 列出可選取列：每張 change 的標題，以及已展開 change（有任務）的每個任務。 */
@@ -443,6 +515,19 @@ export function resolveSelection(rows: readonly BoardRow[], key: string | undefi
     if (header >= 0) return header
   }
   return Math.min(Math.max(0, fallback), rows.length - 1)
+}
+
+/** 跨 change 的下一個未完成任務，供看板提示與快速跳轉。 */
+export function nextUp(changes: readonly Change[]): { change: Change; task: Task } | undefined {
+  for (const change of changes) {
+    if (change.next) return { change, task: change.next }
+  }
+  return undefined
+}
+
+/** 只看未完成：保留未完成與空 change，隱藏全部完成的 change。 */
+export function openChanges(changes: readonly Change[]): Change[] {
+  return changes.filter((change) => change.total === 0 || change.done < change.total)
 }
 
 /** 面板動作對應的 OpenSpec skill。 */

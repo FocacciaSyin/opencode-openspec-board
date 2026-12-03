@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import {
   boardRows,
+  charWidth,
   createRootResolver,
   archivePrompt,
   dispatchAction,
@@ -14,14 +15,18 @@ import {
   parseContext,
   parseTasks,
   previewTasks,
+  nextUp,
+  openChanges,
   resolveSelection,
   retainExpanded,
   resolveRoot,
   rowKey,
   startsTaskGroup,
   stepIndex,
+  textWidth,
   watchBoard,
   watchConfig,
+  wrapText,
   type Change,
   type BoardState,
 } from "./board.ts"
@@ -113,6 +118,44 @@ describe("loadBoard", () => {
     assert.equal(archivePrompt(draft!), "draft：移到 archive 並更新主 spec？")
     assert.deepEqual(draft?.tasks, [])
     assert.equal(Object.hasOwn(draft!, "next"), false)
+
+    // 未完成優先、空 change 次之、全部完成沉底。
+    assert.deepEqual(state.changes.map((item) => item.name), ["alpha", "draft", "beta"])
+  })
+})
+
+describe("board ordering helpers", () => {
+  const task = (id: string, done = false) => ({ id, title: id, done })
+  const change = (name: string, tasks: ReturnType<typeof task>[], mtime = 0): Change => ({
+    name,
+    tasks,
+    done: tasks.filter((item) => item.done).length,
+    total: tasks.length,
+    ...(tasks.find((item) => !item.done) ? { next: tasks.find((item) => !item.done) } : {}),
+    mtime,
+  })
+
+  // 跨 change 找出第一個未完成任務，空 change 跳過。
+  test("nextUp skips empty and completed changes", () => {
+    const values = [
+      change("empty", []),
+      change("done", [task("1.1", true)]),
+      change("alpha", [task("1.1", true), task("1.2")]),
+      change("beta", [task("2.1")]),
+    ]
+    assert.equal(nextUp(values)?.change.name, "alpha")
+    assert.equal(nextUp(values)?.task.id, "1.2")
+    assert.equal(nextUp([change("empty", []), change("done", [task("1.1", true)])]), undefined)
+  })
+
+  // 只看未完成：隱藏全部完成，保留未完成與空 change。
+  test("openChanges keeps unfinished and empty changes", () => {
+    const values = [
+      change("empty", []),
+      change("done", [task("1.1", true)]),
+      change("alpha", [task("1.1")]),
+    ]
+    assert.deepEqual(openChanges(values).map((item) => item.name), ["empty", "alpha"])
   })
 })
 
@@ -192,6 +235,38 @@ describe("board tasks", () => {
       assert.equal(cleared.size, 0)
       assert.equal(retainExpanded(cleared, ready(change("alpha", 5))).size, 0)
     }
+  })
+})
+
+describe("wrapText", () => {
+  // 英文以空白斷行，不在單字中間切開。
+  test("wraps English at spaces without splitting words", () => {
+    assert.deepEqual(wrapText("hello world again", 11), ["hello world", "again"])
+    assert.deepEqual(wrapText("internationalization", 6), ["intern", "ationa", "lizati", "on"])
+  })
+
+  // 中文沒有空白，逐字斷行且不超過寬度。
+  test("wraps CJK per character and respects display width", () => {
+    assert.deepEqual(wrapText("管理員專區擋下一般使用者", 10), ["管理員專區", "擋下一般使", "用者"])
+  })
+
+  // 混合內容：英文單字不拆，前後中文可逐字填滿。
+  test("mixes CJK and English without breaking words", () => {
+    assert.deepEqual(wrapText("登入成功後導向首頁並記住 session", 20), ["登入成功後導向首頁並", "記住 session"])
+    assert.deepEqual(wrapText("a 中 b", 3), ["a", "中", "b"])
+  })
+
+  test("handles spaces, empty values and zero width", () => {
+    assert.deepEqual(wrapText("", 10), [""])
+    assert.deepEqual(wrapText("abc", 0), [""])
+    assert.deepEqual(wrapText("a  b", 10), ["a  b"])
+  })
+
+  // 寬度計算以 CJK 兩欄為準，底層函式也要維持一致。
+  test("measures CJK as two columns", () => {
+    assert.equal(charWidth("中"), 2)
+    assert.equal(charWidth("a"), 1)
+    assert.equal(textWidth("中a"), 3)
   })
 })
 

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import type { Change, DispatchOptions } from "./board.ts"
-import { runGuiAction } from "./gui-actions.ts"
+import { openBoard, runGuiAction } from "./gui-actions.ts"
 
 function fixture() {
   const tasks = [{ id: "1.1", title: "第一項", done: false }]
@@ -134,4 +134,51 @@ test("prompt 失敗時顯示手動接續參數", async () => {
   f.session.server.client.session.prompt = async () => { throw new Error("offline") }
   assert.equal(await f.run("all"), false)
   assert.deepEqual(f.notes, ["openspec-apply-change alpha"])
+})
+
+function opener(state: "open" | "closed") {
+  const session = { key: "server\nsession-a" }
+  const calls: unknown[] = []
+  const titles: string[] = []
+  return {
+    session, calls, titles,
+    context: {
+      id: "openspec-board",
+      sessions: { current: () => session as typeof session | undefined },
+      layout: {
+        open: (key: string, target: typeof session, options: { tab: "select" }) => { calls.push({ key, target, options }) },
+        state: () => state,
+      },
+      toast: { show: (input: { title: string }) => { titles.push(input.title) } },
+    },
+  }
+}
+
+// 沒有 current session 時給提示，不再靜默返回。
+test("openBoard 沒有 session 時提示", () => {
+  const value = opener("open")
+  const context = { ...value.context, sessions: { current: () => undefined } }
+  openBoard(context)
+  assert.deepEqual(value.titles, ["請先進入一個 session"])
+  assert.deepEqual(value.calls, [])
+})
+
+// 有 session 時以 select 開啟對應面板。
+test("openBoard 以 select 開啟面板", () => {
+  const value = opener("open")
+  openBoard(value.context)
+  assert.deepEqual(value.calls, [{
+    key: "openspec-board:board",
+    target: value.session,
+    options: { tab: "select" },
+  }])
+  assert.deepEqual(value.titles, [])
+})
+
+// host key 不相容時面板仍是 closed，250ms 後提示重開 Desktop。
+test("openBoard 面板未開啟時提示", async () => {
+  const value = opener("closed")
+  openBoard(value.context)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.deepEqual(value.titles, ["無法開啟 OpenSpec 面板，請重開 Desktop 後再試"])
 })
