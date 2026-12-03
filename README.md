@@ -1,6 +1,6 @@
 # opencode-openspec-board
 
-OpenCode TUI／Desktop 外掛：顯示 OpenSpec 進度，`/opsx` 開啟任務看板並列出各 change 的所有 tasks 與完成狀態，能直接接續 apply、update 或 archive。
+OpenCode TUI／Desktop 外掛：顯示 OpenSpec 進度，`/opsx` 開啟任務看板並列出各 change 的所有 tasks 與完成狀態，能直接對整張 change 接續 apply、update 或 archive。
 
 ## 需求
 
@@ -54,11 +54,9 @@ Desktop 會讀取全域 `~/.config/opencode/opencode.json(c)` 的 `plugins`，�
 | `j` / `k` / `↑` / `↓` | 移動反白；已展開的 change 可逐一移到每個任務 |
 | `Enter` | 展開／收合選中 change 的 tasks；有任務即可展開；在任務上按會收合並回到 change 標題 |
 | `r` | 重新偵測 OpenSpec root、重讀 tasks 並重建檔案監看 |
-| `v` | 停在任務上時顯示該任務的完整內文；停在 change 標題時顯示下一個任務 |
-| `n` | 只做下一個：以 `openspec-apply-change` skill 送出 `<change> 只做 <task-id>` |
+| `a` | 執行整張：以 `openspec-apply-change` skill 送出 `<change>`（先確認；沒有未完成任務時不送出） |
 | `u` | 更新這張 change 的規劃：以 `openspec-update-change` skill 送出 `<change>`（先確認） |
-| `a` | 整張做完：以 `openspec-apply-change` skill 送出 `<change>`（先確認） |
-| `x` | 封存已完成的 change：以 `openspec-archive-change` skill 送出 `<change>`（先確認） |
+| `x` | 封存：以 `openspec-archive-change` skill 送出 `<change>`（先確認；仍有未完成任務時確認框會列出剩餘數量，照樣可封存） |
 | `q` / `Esc` | 關閉面板 |
 
 footer 與面板共用 `openspec/changes/*/tasks.md` 的讀取結果，檔案變更後會自動更新，不需要重開。點擊 footer 也能開啟面板。
@@ -66,7 +64,7 @@ footer 與面板共用 `openspec/changes/*/tasks.md` 的讀取結果，檔案變
 ### `/opsx` Tasks 清單
 
 - 直接輸入 `/opsx`，在既有右側看板查看 `OpenSpec Tasks`，不需要另找設定或開啟 OpenCode 原生側邊欄。
-- 面板預設只顯示摘要：頂部固定完成數／總任務數與整體量表；各 change 顯示 `完成/總數` 與量表，不列出 tasks。
+- 面板預設只顯示摘要：頂部固定完成數／總任務數與整體量表；各 change 的名稱獨佔一行，下一行顯示量表與右側對齊的 `完成/總數`，不列出 tasks。
 - 量表以細線 `━` 表示已完成、`─` 表示未完成；全部完成時整列以完成色標示，不另寫「完成」字樣。
 - 每張 change 預設收合；按 `Enter` 或點擊標題展開全部 tasks，再按一次收合，各張清單獨立控制。
 - 展開後 tasks 依 `tasks.md` 原始順序呈現，包含已完成 `[x]` 與未完成 `[ ]`，不只列出待辦。
@@ -86,8 +84,8 @@ root 偵測會執行 `openspec context --json`，冷啟動可能需要數秒，�
 ## Desktop GUI 使用
 
 - `/opsx`、命令面板的「OpenSpec 任務看板」、側欄 **+** 選單，或輸入框上方的進度 pill 都能開啟看板。
-- 每張 change 顯示完成數及前 3 項任務；可展開／收合其餘任務。「查看下一項」顯示完整內文。
-- 「只做下一項」、「更新規劃」、「全部執行」、「封存」分別送出與 TUI 相同的 skill／參數；後三者先確認。封存只允許有任務且全部完成的 change。
+- 每張 change 顯示完成數及前 3 項任務；可展開／收合其餘任務。
+- 「執行」、「更新規劃」、「封存」分別送出與 TUI 相同的 skill／參數，皆先確認。「執行」只在仍有未完成任務時可按；「封存」不限完成度，未完成時確認框會列出剩餘任務數。
 - 執行中、有待處理訊息或正在送出時不允許操作。確認及送出準備後會重新檢查 session 與 change，並在送出前重讀資料。
 - server 依目前 session 的 location 讀取及監看檔案；不同專案與 workspace 的通知不混用。變更、稍後初始化 OpenSpec 或修復 store 設定後會自動更新。
 - GUI 的 CLI root 解析最多等待 15 秒，以容許 server 啟動時的磁碟競爭；TUI 最多等待 30 秒。
@@ -131,7 +129,7 @@ ln -s "<這個 repo 的絕對路徑>" ~/.config/opencode/plugins/openspec-board
 
 1. 在乾淨目錄安裝 `npm pack` 產生的套件，確認 server、TUI、GUI 三個 export 均存在，且沒有夾帶實驗檔。
 2. 以隔離的 OpenCode v2.2.x server 載入安裝後套件，呼叫 `openspec-board.read`，確認完整任務與進度；變更檔案後確認 `changed` 事件及更新結果。
-3. 在 Desktop 啟用相同套件，驗證開啟入口、展開／收合、全文、四個執行動作、取消、忙碌、切換 session、斷線恢復及窄畫面。
+3. 在 Desktop 啟用相同套件，驗證開啟入口、展開／收合、三個執行動作、取消、忙碌、切換 session、斷線恢復及窄畫面。
 4. 在 TUI 驗證原有 footer、快捷鍵、自動偵測與停用方式。
 
 自動化資料／操作測試與套件安裝驗證不能取代 Desktop／TUI 的實際互動驗收；未執行者須另外列為缺口。

@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url"
 import {
   boardRows,
   createRootResolver,
+  archivePrompt,
   dispatchAction,
-  emptyLabel,
   formatFooter,
   gauge,
   loadBoard,
@@ -132,7 +132,6 @@ function Board(props: {
   })
   const selectedRow = () => rows()[selectedIndex()]
   const selected = () => selectedRow()?.change
-  const selectedTask = () => selectedRow()?.task
   const isSelected = (change: Change, task?: Task) => {
     const row = selectedRow()
     return row !== undefined && rowKey(row) === rowKey({ change, task })
@@ -194,21 +193,24 @@ function Board(props: {
       : current.kind === "no-changes" ? "目前沒有進行中的 change"
       : current.kind === "no-openspec" ? "尚無可顯示的 OpenSpec 任務" : undefined
   }
+  /** 標題列整行留給名稱；只有零任務時在右側標示「尚無任務」。 */
   const changeLine = (item: Change, active: boolean) => {
     const marker = item.total === 0 ? "·" : expandedRows(item) ? "▾" : "▸"
-    const right = item.total === 0 ? "尚無任務" : `${item.done}/${item.total}`
+    const right = item.total === 0 ? "尚無任務" : ""
     const prefix = `${active ? "> " : "  "}${marker} `
-    const nameWidth = Math.max(6, width() - textWidth(prefix) - textWidth(right))
+    const nameWidth = Math.max(6, width() - textWidth(prefix) - (right ? textWidth(right) + 1 : 0))
     const name = fit(item.name, nameWidth)
-    const pad = Math.max(1, width() - textWidth(prefix) - textWidth(name) - textWidth(right))
+    const pad = right ? Math.max(1, width() - textWidth(prefix) - textWidth(name) - textWidth(right)) : 0
     return { prefix, name, pad, right }
   }
+  // 完成數欄寬取所有 change 的最大值，讓各量表右緣對齊。
+  const countWidth = createMemo(() =>
+    Math.max(0, ...changes().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
   const changeBar = (item: Change) => {
     if (item.total === 0) return undefined
-    // 百分比欄固定四格，讓所有 change 的量表與右緣對齊。
-    const label = width() >= 28 ? `${Math.round((item.done / item.total) * 100)}%`.padStart(4) : ""
-    const barWidth = Math.max(10, width() - 4 - (label ? label.length + 2 : 0))
-    return { cells: gauge(item.done, item.total, barWidth), label }
+    const count = `${item.done}/${item.total}`.padStart(countWidth())
+    const barWidth = Math.max(10, width() - 4 - 2 - count.length)
+    return { cells: gauge(item.done, item.total, barWidth), count }
   }
   const toast = (message: string, variant: "success" | "warning" | "info") =>
     context.ui.toast.show({ message, variant, duration: 4000 })
@@ -221,7 +223,7 @@ function Board(props: {
     }
   }
 
-  const send = async (scope: "next" | "all" | "archive" | "update", current: Change) => {
+  const send = async (scope: "all" | "archive" | "update", current: Change) => {
     const sent = await dispatchAction({
       change: current,
       scope,
@@ -239,45 +241,30 @@ function Board(props: {
     if (sent && props.panel.presentation === "fullscreen") props.panel.close()
   }
 
-  const apply = async (scope: "next" | "all") => {
+  /** a：把整張 change 交給 apply-change 執行。 */
+  const apply = async () => {
     const current = selected()
     if (!current) return
     if (running()) {
       toast("執行中，請稍候", "warning")
       return
     }
-
-    if (scope === "all") {
-      const confirmed = await context.ui.dialog.confirm({
-        title: "整張做完？",
-        message: `${current.name}：${current.total} 個任務全部執行？`,
-        label: { confirm: "開始", cancel: "取消" },
-      })
-      if (!confirmed) {
-        props.panel.focus()
-        return
-      }
+    if (!current.next) {
+      toast(current.total === 0 ? "尚無任務，用 openspec-propose" : "沒有未完成任務", "info")
+      return
     }
 
-    await send(scope, current)
-  }
-
-  /** v：停在任務列時顯示該任務的完整內文，停在標題列時顯示下一個任務。 */
-  const detail = async () => {
-    const current = selected()
-    if (!current) return
-    const task = selectedTask()
-    if (task) {
-      await context.ui.dialog.alert({ title: `${current.name} · ${task.id}`, message: task.title })
+    const confirmed = await context.ui.dialog.confirm({
+      title: "整張做完？",
+      message: `${current.name}：${current.total} 個任務全部執行？`,
+      label: { confirm: "開始", cancel: "取消" },
+    })
+    if (!confirmed) {
       props.panel.focus()
       return
     }
-    if (!current.next) {
-      toast(emptyLabel(current) ?? "沒有未完成任務", "info")
-      return
-    }
-    await context.ui.dialog.alert({ title: `${current.name} · ${current.next.id}`, message: current.next.title })
-    props.panel.focus()
+
+    await send("all", current)
   }
 
   /** u：把這張 change 送進 update-change 流程改規劃。 */
@@ -309,17 +296,17 @@ function Board(props: {
       toast("執行中，請稍候", "warning")
       return
     }
-    if (current.total === 0 || current.done !== current.total) {
-      toast(`還有 ${current.total - current.done} 個任務未完成`, "warning")
-      return
-    }
 
+    // 未完成也允許封存，確認框會列出剩餘任務數。
     const confirmed = await context.ui.dialog.confirm({
       title: "封存 change？",
-      message: `${current.name}：移到 archive 並更新主 spec？`,
+      message: archivePrompt(current),
       label: { confirm: "封存", cancel: "取消" },
     })
-    if (!confirmed) return
+    if (!confirmed) {
+      props.panel.focus()
+      return
+    }
 
     await send("archive", current)
   }
@@ -361,14 +348,12 @@ function Board(props: {
         bind: "r",
         run: () => void props.reload().then(() => toast("已重新載入", "info")),
       },
-      { id: "openspec-board.next-task", bind: "n", run: () => void apply("next") },
-      { id: "openspec-board.detail", bind: "v", run: () => void detail() },
       {
         id: "openspec-board.update",
         bind: "u",
         run: () => void update(),
       },
-      { id: "openspec-board.all-tasks", bind: "a", run: () => void apply("all") },
+      { id: "openspec-board.all-tasks", bind: "a", run: () => void apply() },
       { id: "openspec-board.archive", bind: "x", run: () => void archive() },
       { id: "openspec-board.close", bind: "q,escape", run: () => props.panel.close() },
     ],
@@ -377,8 +362,6 @@ function Board(props: {
       "openspec-board.down",
       "openspec-board.toggle-tasks",
       "openspec-board.reload",
-      "openspec-board.next-task",
-      "openspec-board.detail",
       "openspec-board.update",
       "openspec-board.all-tasks",
       "openspec-board.archive",
@@ -398,9 +381,10 @@ function Board(props: {
         <Show when={summary()}>
           {(value) => (
             <box flexDirection="row" height={1}>
-              <text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text>
-              <text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text>
-              <text fg={value().complete ? BAR_FILL : context.theme.text.muted}>{`  ${value().meta}`}</text>
+              {/* 空字串的 text 仍佔一欄，格數為 0 的段落不渲染，避免量表錯位。 */}
+              <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
+              <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
+              <text fg={value().complete ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{`  ${value().meta}`}</text>
             </box>
           )}
         </Show>
@@ -425,7 +409,7 @@ function Board(props: {
               id={`openspec-change-${item.name}`} flexDirection="column" flexShrink={0} width="100%"
               marginTop={position() > 0 ? 1 : 0}
             >
-              {/* 標題列顯示剩餘量，量表列顯示完成比例；展開後才列出 tasks。 */}
+              {/* 標題列只放名稱，量表列右側顯示完成數；展開後才列出 tasks。 */}
               <box
                 id={`openspec-header-${item.name}`} flexDirection="column" flexShrink={0}
                 marginBottom={expandedRows(item) ? 1 : 0}
@@ -444,20 +428,17 @@ function Board(props: {
                       return line.prefix + line.name + " ".repeat(line.pad)
                     })()}
                   </text>
-                  <text
-                    fg={item.total === 0 ? context.theme.text.muted : item.done === item.total ? BAR_FILL : REMAIN}
-                    wrapMode="none"
-                  >{changeLine(item, isSelected(item)).right}</text>
+                  <Show when={item.total === 0}>
+                    <text fg={context.theme.text.muted} wrapMode="none">{changeLine(item, isSelected(item)).right}</text>
+                  </Show>
                 </box>
                 <Show when={changeBar(item)}>
                   {(value) => (
                     <box flexDirection="row" height={1} flexShrink={0}>
                       <text fg={context.theme.text.muted}>{"    "}</text>
-                      <text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text>
-                      <text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text>
-                      <Show when={value().label}>
-                        <text fg={item.done === item.total ? BAR_FILL : context.theme.text.muted}>{`  ${value().label}`}</text>
-                      </Show>
+                      <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
+                      <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
+                      <text fg={item.done === item.total ? BAR_FILL : REMAIN} wrapMode="none" flexShrink={0}>{`  ${value().count}`}</text>
                     </box>
                   )}
                 </Show>
@@ -496,7 +477,7 @@ function Board(props: {
       </scrollbox>
       <box flexDirection="column" flexShrink={0}>
         {line("─".repeat(width()), "#5a5f7a")}
-        <text fg={context.theme.text.muted} wrapMode="word">   v 全文   n 下一個   u 更新   a 整張   x 封存</text>
+        <text fg={context.theme.text.muted} wrapMode="word">   a 執行   u 更新   x 封存</text>
         <text fg={context.theme.text.muted} wrapMode="word">   Enter 展開/收合   j/k ↑↓ 移動   r 重新載入   q/Esc 關閉</text>
       </box>
     </box>

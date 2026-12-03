@@ -167,13 +167,9 @@ export default Plugin.define({
                       </ui.Button>
                     </Show>
                     <div class="opsx-actions">
-                      <ui.Button size="small" variant="ghost" disabled={!change.next} onClick={() => void context.dialogs.alert({
-                        title: `${change.name} · ${change.next?.id}`, description: change.next?.title,
-                      })}>查看下一項</ui.Button>
-                      <ui.Button size="small" disabled={busy() || !change.next} onClick={() => void act(change, "next")}>只做下一項</ui.Button>
+                      <ui.Button size="small" disabled={busy() || !change.next} onClick={() => void act(change, "all")}>執行</ui.Button>
                       <ui.Button size="small" disabled={busy()} onClick={() => void act(change, "update")}>更新規劃</ui.Button>
-                      <ui.Button size="small" disabled={busy() || !change.next} onClick={() => void act(change, "all")}>全部執行</ui.Button>
-                      <ui.Button size="small" disabled={busy() || change.total === 0 || change.done !== change.total} onClick={() => void act(change, "archive")}>封存</ui.Button>
+                      <ui.Button size="small" disabled={busy()} onClick={() => void act(change, "archive")}>封存</ui.Button>
                     </div>
                   </article>
                 )}</For>

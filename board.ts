@@ -403,15 +403,12 @@ export function retainExpanded(expanded: ReadonlySet<string>, state: BoardState)
   return new Set([...expanded].filter((name) => names.has(name)))
 }
 
-/** 單張 change 沒有 next 時要顯示的文案。 */
-export function emptyLabel(change: Change): string | undefined {
-  if (change.total === 0) return "尚無任務，用 openspec-propose"
-  if (change.done === change.total) return "已完成，按 x 封存"
-  return undefined
-}
-
-export function scopedArgs(change: Change): string | undefined {
-  return change.next ? `${change.name} 只做 ${change.next.id}` : undefined
+/** 封存確認文案；仍有未完成任務時明確提示數量，由使用者決定是否照樣封存。 */
+export function archivePrompt(change: Change): string {
+  const left = change.total - change.done
+  return left > 0
+    ? `${change.name}：還有 ${left} 個任務未完成，仍要移到 archive 並更新主 spec？`
+    : `${change.name}：移到 archive 並更新主 spec？`
 }
 
 export function stepIndex(current: number, delta: number, count: number): number {
@@ -457,17 +454,17 @@ export const SKILLS = {
 
 export type DispatchOptions = {
   change: Change
-  scope: "next" | "all" | "archive" | "update"
+  scope: "all" | "archive" | "update"
   send: (skill: string, text: string) => Promise<void>
   notify: (message: string, variant: "success" | "warning") => void
 }
 
-/** 以 skill 觸發動作；失敗時退回顯示 skill 名稱與參數。 */
+/** 以 skill 觸發整張 change 的動作；失敗時退回顯示 skill 名稱與參數。 */
 export async function dispatchAction(options: DispatchOptions): Promise<boolean> {
   const skill =
     options.scope === "archive" ? SKILLS.archive : options.scope === "update" ? SKILLS.update : SKILLS.apply
-  const text = options.scope === "next" ? scopedArgs(options.change) : options.change.name
-  if (!text) {
+  const text = options.change.name
+  if (options.scope === "all" && !options.change.next) {
     options.notify("沒有未完成任務", "warning")
     return false
   }
