@@ -207,7 +207,7 @@ GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，�
 
 ### Requirement: 任務清單沿用面板的操作範圍
 
-任務清單 SHALL 直接使用既有 `/opsx` 面板，不新增原生側邊欄區塊或全域快捷鍵。面板取得焦點時 SHALL 以 `j/k` 或方向鍵選中 change，再以 Enter 展開／收合；滑鼠 SHALL 可點擊展開控制，並選中該 change。檔案更新 SHALL 不搶回輸入焦點。既有 footer、執行、更新、封存與關閉行為 SHALL 保持不變。
+任務清單 SHALL 直接使用既有 `/opsx` 面板，不新增原生側邊欄區塊或全域快捷鍵。面板取得焦點時 SHALL 以 `j/k` 或方向鍵選中 change，再以 Enter 展開／收合，並以 `c` 收合所有展開的 change；滑鼠 SHALL 可點擊展開控制，並選中該 change。檔案更新 SHALL 不搶回輸入焦點。既有 footer、執行、更新、封存與關閉行為 SHALL 保持不變。
 
 #### Scenario: 不用滑鼠也能控制清單
 
@@ -221,7 +221,7 @@ GUI SHALL 為每張 change 提供執行、更新規劃與封存三個操作，�
 
 ### Requirement: 看板快捷鍵提示固定於底部
 
-`/opsx` 看板 SHALL 將「a 執行、u 更新、x 封存」與「Enter 展開／收合、j/k 上下移動、q/Esc 關閉」提示固定在看板底部，不隨任務清單捲動；窄面板時 SHALL 換行保留提示，不裁掉按鍵。清單超過可用高度時 SHALL 可捲動，鍵盤選取的 change 標題 SHALL 保持可見，所有既有快捷鍵功能保持不變。
+`/opsx` 看板 SHALL 將「a 執行、u 更新、x 封存」與「Enter 展開／收合、c 全部收合、j/k 上下移動、q/Esc 關閉」提示固定在看板底部，不隨任務清單捲動；窄面板時 SHALL 換行保留提示，不裁掉按鍵。清單超過可用高度時 SHALL 可捲動，鍵盤選取的 change 標題 SHALL 保持可見，所有既有快捷鍵功能保持不變。
 
 #### Scenario: 長清單中仍可看到底部提示
 

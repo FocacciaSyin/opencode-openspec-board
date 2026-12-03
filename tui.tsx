@@ -109,6 +109,7 @@ function Board(props: {
   follow: (sessionID?: string) => void
   expanded: () => ReadonlySet<string>
   toggle: (name: string) => void
+  collapse: () => void
   reload: () => Promise<void>
 }) {
   const context = usePlugin()
@@ -344,6 +345,17 @@ function Board(props: {
         },
       },
       {
+        id: "openspec-board.collapse-all",
+        bind: "c",
+        enabled: () => rows().length > 0,
+        // 收合所有展開的 change，游標停在目前 change 標題。
+        run: () => {
+          const current = selected()
+          props.collapse()
+          if (current) setSelectedKey(rowKey({ change: current }))
+        },
+      },
+      {
         id: "openspec-board.reload",
         bind: "r",
         run: () => void props.reload().then(() => toast("已重新載入", "info")),
@@ -361,6 +373,7 @@ function Board(props: {
       "openspec-board.up",
       "openspec-board.down",
       "openspec-board.toggle-tasks",
+      "openspec-board.collapse-all",
       "openspec-board.reload",
       "openspec-board.update",
       "openspec-board.all-tasks",
@@ -478,7 +491,7 @@ function Board(props: {
       <box flexDirection="column" flexShrink={0}>
         {line("─".repeat(width()), "#5a5f7a")}
         <text fg={context.theme.text.muted} wrapMode="word">   a 執行   u 更新   x 封存</text>
-        <text fg={context.theme.text.muted} wrapMode="word">   Enter 展開/收合   j/k ↑↓ 移動   r 重新載入   q/Esc 關閉</text>
+        <text fg={context.theme.text.muted} wrapMode="word">   Enter 展開/收合   c 全部收合   j/k ↑↓ 移動   r 重新載入   q/Esc 關閉</text>
       </box>
     </box>
   )
@@ -510,6 +523,8 @@ export default disabled()
             return next
           })
         }
+
+        const collapseTasks = () => setExpanded(new Set<string>())
 
         let stopChanges: (() => void) | undefined
         let stopConfig: (() => void) | undefined
@@ -646,7 +661,7 @@ export default disabled()
           append: "session.panel",
           render: (panel) => (
             <Show when={panel.name === PANEL_NAME}>
-              <Board panel={panel} state={() => sessionState(panel.sessionID)} follow={follow} expanded={expanded} toggle={toggleTasks} reload={reload} />
+              <Board panel={panel} state={() => sessionState(panel.sessionID)} follow={follow} expanded={expanded} toggle={toggleTasks} collapse={collapseTasks} reload={reload} />
             </Show>
           ),
         })

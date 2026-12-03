@@ -53,6 +53,7 @@ Desktop 會讀取全域 `~/.config/opencode/opencode.json(c)` 的 `plugins`，�
 | `/opsx` | 開啟任務面板；尚未偵測到 OpenSpec 或解析失敗時會先重新偵測一次 |
 | `j` / `k` / `↑` / `↓` | 移動反白；已展開的 change 可逐一移到每個任務 |
 | `Enter` | 展開／收合選中 change 的 tasks；有任務即可展開；在任務上按會收合並回到 change 標題 |
+| `c` | 收合所有展開的 change，不送出工作 |
 | `r` | 重新偵測 OpenSpec root、重讀 tasks 並重建檔案監看 |
 | `a` | 執行整張：以 `openspec-apply-change` skill 送出 `<change>`（先確認；沒有未完成任務時不送出） |
 | `u` | 更新這張 change 的規劃：以 `openspec-update-change` skill 送出 `<change>`（先確認） |
