@@ -169,12 +169,12 @@ export default Plugin.define({
             <header class="opsx-row">
               <h2>OpenSpec Tasks</h2>
               <Show when={changes().length > 0}>
-                <ui.Button size="small" variant="ghost" onClick={() => setOnlyOpen((value) => !value)}>
+                <ui.Button size="small" variant="ghost" icon={onlyOpen() ? "bullet-list" : "checklist"} onClick={() => setOnlyOpen((value) => !value)}>
                   {onlyOpen() ? "顯示全部" : "只看未完成"}
                 </ui.Button>
               </Show>
               <span class="opsx-hint">c 收合</span>
-              <ui.Button size="small" variant="ghost" busy={loading()} onClick={() => void refresh(true)}>重新整理</ui.Button>
+              <ui.Button size="small" variant="ghost" icon="refresh" busy={loading()} onClick={() => void refresh(true)}>重新整理</ui.Button>
             </header>
             <Show when={state().kind === "ready"}><p>{formatFooter(state())}</p></Show>
             <Show when={upcoming()}>
@@ -195,18 +195,18 @@ export default Plugin.define({
                     <Show when={change.total === 0}><p>尚無任務</p></Show>
                     <ul class="opsx-tasks">
                       <For each={expanded().has(change.name) ? change.tasks : change.tasks.slice(0, 3)}>{(task, index) => (
-                        <li classList={{ "opsx-group-start": startsTaskGroup(change.tasks, index()) }}><span aria-label={task.done ? "已完成" : "未完成"}>{task.done ? "☑" : "☐"}</span><span>{task.id} {task.title}</span></li>
+                        <li classList={{ "opsx-group-start": startsTaskGroup(change.tasks, index()) }}><span class="opsx-mark" classList={{ "opsx-done": task.done }} role="img" aria-label={task.done ? "已完成" : "未完成"}><ui.Icon name={task.done ? "circle-check" : "dash"} size="small" /></span><span>{task.id} {task.title}</span></li>
                       )}</For>
                     </ul>
                     <Show when={change.total > 3}>
-                      <ui.Button size="small" variant="ghost" onClick={() => toggle(change.name)}>
+                      <ui.Button size="small" variant="ghost" icon={expanded().has(change.name) ? "chevron-right" : "chevron-down"} onClick={() => toggle(change.name)}>
                         {expanded().has(change.name) ? "收合" : `展開其餘 ${change.total - 3} 項`}
                       </ui.Button>
                     </Show>
                     <div class="opsx-actions">
-                      <ui.Button size="small" disabled={busy() || !change.next} onClick={() => void act(change, "all")}>執行</ui.Button>
-                      <ui.Button size="small" disabled={busy()} onClick={() => void act(change, "update")}>更新規劃</ui.Button>
-                      <ui.Button size="small" disabled={busy()} onClick={() => void act(change, "archive")}>封存</ui.Button>
+                      <ui.Button size="small" icon="arrow-right" disabled={busy() || !change.next} onClick={() => void act(change, "all")}>執行</ui.Button>
+                      <ui.Button size="small" icon="pencil-line" disabled={busy()} onClick={() => void act(change, "update")}>更新規劃</ui.Button>
+                      <ui.Button size="small" icon="archive" disabled={busy()} onClick={() => void act(change, "archive")}>封存</ui.Button>
                     </div>
                   </article>
                 )}</For>
@@ -225,6 +225,7 @@ export default Plugin.define({
       .opsx-progress>span{display:block;height:100%;background:#a6e3a1}
       .opsx-list{overflow:auto;min-height:0;flex:1}.opsx-change{padding:12px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
       .opsx-tasks{list-style:none;padding:0;margin:12px 0}.opsx-tasks li{display:flex;gap:8px;margin:8px 0}.opsx-tasks li>span:last-child{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.opsx-tasks li.opsx-group-start{margin-top:12px;padding-top:12px;border-top:1px dashed color-mix(in srgb,currentColor 18%,transparent)}
+      .opsx-mark{flex:none;display:inline-flex;align-items:center;height:1lh;color:color-mix(in srgb,currentColor 45%,transparent)}.opsx-mark.opsx-done{color:#a6e3a1}
       .opsx-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
     `)
   },
