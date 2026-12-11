@@ -429,7 +429,8 @@ function Board(props: {
       { id: "openspec-board.all-tasks", bind: "a", run: () => void apply() },
       { id: "openspec-board.archive", bind: "x", run: () => void archive() },
       { id: "openspec-board.close", bind: "q,escape", run: () => props.panel.close() },
-      { id: "openspec-board.help", bind: "?", run: () => setShowHelp((value) => !value) },
+      // 有些終端機按 ? 時會連同 Shift 一起回報，所以三種寫法都綁（與 OpenCode 內建的 diff.help 相同）。
+      { id: "openspec-board.help", bind: "?,shift+?,shift+/", run: () => setShowHelp((value) => !value) },
     ],
     bindings: [
       "openspec-board.up",
@@ -453,7 +454,8 @@ function Board(props: {
     const split = group.indexOf(" ")
     return (
       <>
-        <text fg={context.theme.text.muted} wrapMode="none">{gap}</text>
+        {/* 空字串的 text 仍佔一欄，沒有間隔時不渲染，避免整行往右偏一格。 */}
+        <Show when={gap.length > 0}><text fg={context.theme.text.muted} wrapMode="none">{gap}</text></Show>
         <text fg={context.theme.text.base} wrapMode="none">{group.slice(0, split)}</text>
         <text fg={context.theme.text.muted} wrapMode="none">{group.slice(split)}</text>
       </>
@@ -464,7 +466,8 @@ function Board(props: {
     <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingLeft={1} paddingRight={3}>
       {/* 頂部以空行與清單分開，不再加分隔線。 */}
       <box flexDirection="column" flexShrink={0} marginBottom={1}>
-        <box flexDirection="row" height={1} justifyContent="space-between">
+        {/* 寬度與下方量表相同，右側的總進度才會和量表右緣對齊。 */}
+        <box flexDirection="row" height={1} width={width()} justifyContent="space-between">
           <text fg={context.theme.text.base} wrapMode="none" truncate>
             {fit("OpenSpec Tasks", Math.max(6, width() - textWidth(doneLabel()) - 1))}
           </text>

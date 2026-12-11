@@ -113,12 +113,14 @@ GUI：使用 Desktop 的 **Settings > Extensions > Plugins** 開關停用 GUI，
 
 ## 診斷 TUI 卡住
 
-在外掛資料夾放一個名為 `DEBUG` 的空檔案後重開 TUI，外掛會把事件寫到 `~/.local/share/opencode/log/openspec-board-debug.log`：外掛載入與卸載、切換專案目錄、`openspec context --json` 的耗時、讀取 tasks.md 過慢，以及每秒一筆心跳（附上這一秒內各事件的次數）。
+設定環境變數 `OPENCODE_OPENSPEC_BOARD_DEBUG=1`，或在外掛資料夾放一個名為 `DEBUG` 的空檔案，然後重開 TUI，外掛會把事件寫到 `~/.local/share/opencode/log/openspec-board-debug.log`：外掛載入與卸載、切換專案目錄、`openspec context --json` 的耗時、讀取 tasks.md 過慢，以及每秒一筆心跳（附上這一秒內各事件的次數）。
 
 - 心跳停了：TUI 的 JavaScript 被卡住，看停之前最後一筆事件。
 - 心跳還在但畫面不動：看哪個次數暴增，例如 `switchDir` 或 `board.renderBefore`。
 
 查完刪掉 `DEBUG` 再重開 TUI 即停止記錄。
+
+**改完 `opencode.json` 後請等一下**：OpenCode 會在所有開啟的工作目錄重新載入全部外掛，實測約 20 到 35 秒後 TUI 才會重新同步並出現看板。這段時間不需要重開 TUI 或再改設定，否則會重新開始等待。
 
 **開發時不要讓 OpenCode 直接載入正在修改的資料夾**：server 會監看外掛的原始檔並在存檔時重新載入，開著的 TUI 可能因此卡住。建議用另一個 worktree 作為載入來源，驗證後再切換版本並完全重開 TUI。
 

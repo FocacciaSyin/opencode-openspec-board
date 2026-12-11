@@ -4,10 +4,12 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 /**
- * 追查 TUI 卡住用的診斷紀錄，預設關閉；外掛資料夾放一個 DEBUG 檔才啟用。
+ * 追查 TUI 卡住用的診斷紀錄，預設關閉。
+ * 設定環境變數 OPENCODE_OPENSPEC_BOARD_DEBUG=1，或在外掛資料夾放一個 DEBUG 檔即啟用。
  * 用同步寫入，確保卡住前的最後一筆已經寫到磁碟。
  */
 const enabled = (() => {
+  if (process.env.OPENCODE_OPENSPEC_BOARD_DEBUG === "1") return true
   try {
     return existsSync(join(dirname(fileURLToPath(import.meta.url)), "DEBUG"))
   } catch {
