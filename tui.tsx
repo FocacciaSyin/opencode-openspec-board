@@ -2,7 +2,7 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { existsSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -25,6 +25,7 @@ import {
   resolveSelection,
   retainExpanded,
   rowKey,
+  runContext,
   textWidth,
   wrapText,
   watchBoard,
@@ -35,6 +36,7 @@ import {
   type Change,
   type Task,
 } from "./board.ts"
+import { debugCount, debugLog, startHeartbeat } from "./debug.ts"
 
 const PLUGIN_ID = "openspec-board"
 const PANEL_NAME = "openspec.board"
@@ -119,6 +121,8 @@ function Board(props: {
   let list: ScrollBoxRenderable | undefined
 
   createEffect(() => props.follow(props.panel.sessionID))
+  debugLog("board.mount", { sessionID: props.panel.sessionID })
+  onCleanup(() => debugLog("board.unmount", { sessionID: props.panel.sessionID }))
   // 面板沒拿到焦點時方向鍵會被打字區吃掉，開面板就先搶回來
   props.panel.focus()
 
@@ -153,12 +157,14 @@ function Board(props: {
     row.task ? `openspec-task-${row.change.name}-${row.task.id}` : `openspec-header-${row.change.name}`
   let revealPending = false
   const revealAfterLayout = () => {
+    debugCount("board.renderBefore")
     if (!revealPending) return
     revealPending = false
     const current = selectedRow()
     if (current && list && !list.isDestroyed) list.scrollChildIntoView(rowId(current))
   }
   const revealSelected = () => {
+    debugCount("board.revealSelected")
     const current = selectedRow()
     if (!current || revealPending) return
     // 繪製前已有本次排版座標，不依賴可能略過的 frame 完成事件。
@@ -630,7 +636,27 @@ export default disabled()
         const [boardRoot, setBoardRoot] = createSignal(baseDir)
         const [state, setState] = createSignal<BoardState>({ kind: "no-openspec" })
         const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
-        const resolver = createRootResolver()
+        const stopHeartbeat = startHeartbeat()
+        debugLog("setup", { baseDir })
+        // 記錄每次執行 openspec context --json 的耗時；它最多等 30 秒，是可能卡住的地方之一。
+        const resolver = createRootResolver(async (target) => {
+          debugCount("context.spawn")
+          const started = Date.now()
+          try {
+            return await runContext(target)
+          } finally {
+            debugLog("context.done", { target, ms: Date.now() - started })
+          }
+        })
+        /** 讀取 tasks.md 並記錄耗時。 */
+        const timedLoad = (root: string) => {
+          debugCount("loadBoard")
+          const started = Date.now()
+          const next = loadBoard(root)
+          const ms = Date.now() - started
+          if (ms > 200) debugLog("loadBoard.slow", { root, ms })
+          return next
+        }
 
         const updateState = (next: BoardState) => {
           setState(next)
@@ -660,7 +686,14 @@ export default disabled()
 
         /** 解析 root 後才讀 changes 並建立 watcher；undefined 代表已被較新的切換取代。 */
         const boot = async (target: string) => {
+          debugCount("boot")
+          const started = Date.now()
           const root = await resolver.resolve(target)
+          debugLog("boot.resolved", {
+            target,
+            ms: Date.now() - started,
+            result: root === undefined ? "superseded" : root === null ? "no-openspec" : "unresolved" in root ? "unresolved" : root.path,
+          })
           if (root === undefined || !sameDir(target, dir())) return
 
           if (root === null) {
@@ -674,17 +707,19 @@ export default disabled()
             return
           }
 
-          updateState(loadBoard(root.path))
+          updateState(timedLoad(root.path))
           setBoardRoot(root.path)
           stopWatching()
           stopChanges = watchBoard(root.path, () => {
-            if (sameDir(target, dir())) updateState(loadBoard(root.path))
+            debugCount("watch.changes")
+            if (sameDir(target, dir())) updateState(timedLoad(root.path))
           })
         }
 
         const watchDir = (target: string) => {
           stopConfig?.()
           stopConfig = watchConfig(target, () => {
+            debugCount("watch.config")
             resolver.forget(target)
             void boot(target)
           })
@@ -692,6 +727,8 @@ export default disabled()
 
         const switchDir = (next: string) => {
           if (!next || sameDir(next, dir())) return
+          debugCount("switchDir")
+          debugLog("switchDir", { from: dir(), to: next })
           stopWatching()
           updateState({ kind: "no-openspec" })
           setDir(next)
@@ -719,10 +756,18 @@ export default disabled()
         }
 
         const follow = (sessionID?: string) => {
+          debugCount("follow")
           const route = context.ui.router.current()
           if (sessionID && (route.type !== "session" || route.sessionID !== sessionID)) return
+          // 在 session 畫面時，沒有 sessionID 的呼叫者（例如首頁的輸入框）不能把目錄拉回啟動目錄，
+          // 否則會和 session 的呼叫者互相切來切去。
+          if (!sessionID && route.type === "session") return
           const next = sessionDir(sessionID) ?? baseDir
-          if (!sameDir(next, dir())) queueMicrotask(() => switchDir(next))
+          // 不追蹤 dir()：只在路由或 session 資料改變時重新判斷，避免「切換目錄又觸發切換」的循環。
+          if (!sameDir(next, untrack(dir))) {
+            debugLog("follow.switch", { sessionID, from: untrack(dir), to: next })
+            queueMicrotask(() => switchDir(next))
+          }
         }
 
         /** 首頁沒有 sessionID，改跟隨預設 location；它也是 Solid signal，換專案會重算。 */
@@ -733,7 +778,10 @@ export default disabled()
           } catch {
             next = undefined
           }
-          if (next && !sameDir(next, dir())) queueMicrotask(() => switchDir(next))
+          if (next && !sameDir(next, untrack(dir))) {
+            debugLog("followLocation.switch", { from: untrack(dir), to: next })
+            queueMicrotask(() => switchDir(next))
+          }
         }
 
         const sessionState = (sessionID: string): BoardState => {
@@ -815,6 +863,8 @@ export default disabled()
         })
 
         return () => {
+          debugLog("dispose")
+          stopHeartbeat()
           stopWatching()
           stopConfig?.()
         }

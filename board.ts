@@ -176,7 +176,27 @@ export function runContext(dir: string, timeout = 30000): Promise<string> {
   })
 }
 
+/**
+ * 這個目錄可能屬於 OpenSpec 專案：目錄本身有 openspec/，或任何上層的 openspec/ 裡有
+ * config.yaml、config.yml、changes 或 specs。使用外部 store 的專案也會放 openspec/config.yaml 指向 store，
+ * 所以都沒有就一定不是 OpenSpec 專案。
+ * 上層要看內容：OpenSpec CLI 的全域資料夾（如 AppData\Local\openspec）也叫這個名字，但不是專案。
+ */
+export function nearOpenSpec(dir: string): boolean {
+  const markers = ["config.yaml", "config.yml", "changes", "specs"]
+  let current = resolve(dir)
+  if (hasOpenSpec(current)) return true
+  for (;;) {
+    const parent = dirname(current)
+    if (parent === current) return false
+    current = parent
+    if (markers.some((name) => existsSync(join(current, "openspec", name)))) return true
+  }
+}
+
 export async function resolveRoot(dir: string, run: ContextRunner = runContext): Promise<ResolvedRoot> {
+  // 不是 OpenSpec 專案（例如完全沒有 openspec/ 的 repo）就不執行 CLI，省下每次切換 session 都起一個行程。
+  if (!nearOpenSpec(dir)) return null
   try {
     return parseContext(dir, await run(dir))
   } catch {

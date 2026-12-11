@@ -83,6 +83,8 @@ footer 與面板共用 `openspec/changes/*/tasks.md` 的讀取結果，檔案變
 - 展開狀態只放在記憶體；同專案存檔後保留，切換專案或重新開啟 TUI 後預設收合，重開時重新讀取檔案現況。
 - 沒有 OpenSpec、沒有進行中的 change 或 root 解析失敗時，`/opsx` 顯示對應提示；已開啟面板的資料若變更，會清除舊任務並更新狀態。窄終端由宿主將面板切換為全螢幕呈現。
 
+只有目錄本身有 `openspec/`，或上層的 `openspec/` 裡有 `config.yaml`、`config.yml`、`changes` 或 `specs` 時，才會執行 CLI；其他專案（例如完全沒用 OpenSpec 的 repo）直接視為沒有 OpenSpec，不會起任何行程。使用外部 store 的專案，請在專案內放 `openspec/config.yaml` 指向 store。
+
 root 偵測會執行 `openspec context --json`，冷啟動可能需要數秒，最多等待 30 秒。已有 `openspec/` 但 CLI 執行失敗或輸出無效時，會顯示偵測失敗，不會誤報成「沒有 OpenSpec」；確認 CLI 可在同一目錄正常執行後，可用 `/opsx` 重新偵測，不必重啟背景 server。
 
 ### 看板底部操作提示
@@ -108,6 +110,17 @@ root 偵測會執行 `openspec context --json`，冷啟動可能需要數秒，�
 TUI：設定環境變數 `OPENCODE_OPENSPEC_BOARD_DISABLED=1` 後重開 TUI，或沿用本機 `DISABLED` 檔機制。
 
 GUI：使用 Desktop 的 **Settings > Extensions > Plugins** 開關停用 GUI，不影響 TUI。移除整個外掛則執行 `opencode2 plugin remove opencode-openspec-board`。
+
+## 診斷 TUI 卡住
+
+在外掛資料夾放一個名為 `DEBUG` 的空檔案後重開 TUI，外掛會把事件寫到 `~/.local/share/opencode/log/openspec-board-debug.log`：外掛載入與卸載、切換專案目錄、`openspec context --json` 的耗時、讀取 tasks.md 過慢，以及每秒一筆心跳（附上這一秒內各事件的次數）。
+
+- 心跳停了：TUI 的 JavaScript 被卡住，看停之前最後一筆事件。
+- 心跳還在但畫面不動：看哪個次數暴增，例如 `switchDir` 或 `board.renderBefore`。
+
+查完刪掉 `DEBUG` 再重開 TUI 即停止記錄。
+
+**開發時不要讓 OpenCode 直接載入正在修改的資料夾**：server 會監看外掛的原始檔並在存檔時重新載入，開著的 TUI 可能因此卡住。建議用另一個 worktree 作為載入來源，驗證後再切換版本並完全重開 TUI。
 
 ## 開發
 

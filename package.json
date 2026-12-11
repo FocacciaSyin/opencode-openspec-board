@@ -9,7 +9,7 @@
     "./tui": "./tui.tsx",
     "./gui-experimental": "./build/gui.cjs"
   },
-  "files": ["index.ts", "tui.tsx", "board.ts", "rpc.ts", "build/gui.cjs"],
+  "files": ["index.ts", "tui.tsx", "board.ts", "rpc.ts", "debug.ts", "build/gui.cjs"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/FocacciaSyin/opencode-openspec-board.git"

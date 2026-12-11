@@ -130,6 +130,8 @@ test("手動重新整理清除有效 root 快取", async (t) => {
 // 外掛在 CLI 解析中被卸載時，晚到的結果不得重新啟動 watcher。
 test("卸載會忽略尚未完成的 root 解析", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "board-source-dispose-"))
+  // 要有 openspec/ 才會真的執行 CLI，才能模擬「解析還沒回來就卸載」。
+  mkdirSync(join(root, "openspec"))
   let finish: (value: string) => void
   let notifications = 0
   const source = createBoardSource(root, () => notifications++, () => new Promise((resolve) => { finish = resolve }))

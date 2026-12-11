@@ -408,32 +408,90 @@ describe("resolveRoot", () => {
 })
 
 describe("createRootResolver", () => {
+  let base = ""
+  before(() => { base = mkdtempSync(join(tmpdir(), "openspec-resolver-")) })
+  after(() => { rmSync(base, { recursive: true, force: true }) })
+  /** 建立一個含 openspec/config.yaml 的專案目錄，CLI 才會被呼叫。 */
+  const project = (name: string) => {
+    const dir = join(base, name)
+    mkdirSync(join(dir, "openspec"), { recursive: true })
+    writeFileSync(join(dir, "openspec", "config.yaml"), "schema: spec-driven\n")
+    return dir
+  }
+
   test("caches per directory and forget re-runs", async () => {
+    const a = project("a")
     let calls = 0
     const resolver = createRootResolver(async (dir) => {
       calls += 1
       return JSON.stringify({ root: { path: dir } })
     })
 
-    assert.deepEqual(await resolver.resolve("/a"), { path: "/a" })
-    assert.deepEqual(await resolver.resolve("/a"), { path: "/a" })
+    assert.deepEqual(await resolver.resolve(a), { path: a })
+    assert.deepEqual(await resolver.resolve(a), { path: a })
     assert.equal(calls, 1)
 
-    resolver.forget("/a")
-    await resolver.resolve("/a")
+    resolver.forget(a)
+    await resolver.resolve(a)
     assert.equal(calls, 2)
   })
 
+  // 「沒有 OpenSpec」不快取：專案之後才初始化時，下一次解析就會執行 CLI。
   test("does not cache a missing root", async () => {
+    const later = join(base, "later")
+    mkdirSync(later, { recursive: true })
+    let calls = 0
+    const resolver = createRootResolver(async (dir) => {
+      calls += 1
+      return JSON.stringify({ root: { path: dir } })
+    })
+
+    assert.equal(await resolver.resolve(later), null)
+    assert.equal(calls, 0)
+    project("later")
+    assert.deepEqual(await resolver.resolve(later), { path: later })
+    assert.equal(calls, 1, "a missing root must be resolved again")
+  })
+
+  // OpenSpec CLI 的全域資料夾也叫 openspec，但裡面沒有專案設定，不能讓底下的目錄被當成 OpenSpec 專案。
+  test("ignores an openspec folder without project markers", async () => {
+    const home = join(base, "home")
+    mkdirSync(join(home, "openspec", "stores"), { recursive: true })
+    const inside = join(home, "work")
+    mkdirSync(inside, { recursive: true })
     let calls = 0
     const resolver = createRootResolver(async () => {
       calls += 1
       return JSON.stringify({ root: null })
     })
+    assert.equal(await resolver.resolve(inside), null)
+    assert.equal(calls, 0)
+  })
 
-    assert.equal(await resolver.resolve("/missing"), null)
-    assert.equal(await resolver.resolve("/missing"), null)
-    assert.equal(calls, 2, "a missing root must be resolved again")
+  // 目錄與所有上層都沒有 openspec/ 時（例如一般的非 OpenSpec repo），不執行 CLI，直接視為沒有 OpenSpec。
+  test("skips the CLI when no openspec directory exists up the tree", async () => {
+    const plain = join(base, "plain-repo", "src")
+    mkdirSync(plain, { recursive: true })
+    let calls = 0
+    const resolver = createRootResolver(async () => {
+      calls += 1
+      return JSON.stringify({ root: { path: "should-not-run" } })
+    })
+    assert.equal(await resolver.resolve(plain), null)
+    assert.equal(calls, 0)
+  })
+
+  // 在專案子資料夾開 session 時，上層的 openspec/ 仍會讓 CLI 執行。
+  test("runs the CLI from a subfolder of an OpenSpec project", async () => {
+    const sub = join(project("nested"), "src", "feature")
+    mkdirSync(sub, { recursive: true })
+    let calls = 0
+    const resolver = createRootResolver(async () => {
+      calls += 1
+      return JSON.stringify({ root: { path: "store-root" } })
+    })
+    assert.deepEqual(await resolver.resolve(sub), { path: "store-root" })
+    assert.equal(calls, 1)
   })
 
   test("does not cache an unresolved store", async () => {
@@ -456,14 +514,16 @@ describe("createRootResolver", () => {
   test("a slower earlier request does not win", async () => {
     const pending = new Map<string, (value: string) => void>()
     const resolver = createRootResolver((dir) => new Promise((resolve) => pending.set(dir, resolve)))
+    const slow = project("slow")
+    const fast = project("fast")
 
-    const first = resolver.resolve("/slow")
-    const second = resolver.resolve("/fast")
+    const first = resolver.resolve(slow)
+    const second = resolver.resolve(fast)
 
-    pending.get("/fast")!(JSON.stringify({ root: { path: "/fast" } }))
-    assert.deepEqual(await second, { path: "/fast" })
+    pending.get(fast)!(JSON.stringify({ root: { path: fast } }))
+    assert.deepEqual(await second, { path: fast })
 
-    pending.get("/slow")!(JSON.stringify({ root: { path: "/slow" } }))
+    pending.get(slow)!(JSON.stringify({ root: { path: slow } }))
     assert.equal(await first, undefined)
   })
 })
