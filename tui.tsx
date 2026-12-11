@@ -463,8 +463,8 @@ function Board(props: {
   }
 
   return (
-    <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingLeft={1} paddingRight={3}>
-      {/* 頂部以空行與清單分開，不再加分隔線。 */}
+    <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingTop={1} paddingLeft={1} paddingRight={3}>
+      {/* 面板上方留一行空白，標題才不會緊貼 OpenCode 的分頁列；頂部以空行與清單分開，不再加分隔線。 */}
       <box flexDirection="column" flexShrink={0} marginBottom={1}>
         {/* 寬度與下方量表相同，右側的總進度才會和量表右緣對齊。 */}
         <box flexDirection="row" height={1} width={width()} justifyContent="space-between">
