@@ -1,7 +1,7 @@
 /** @jsxImportSource solid-js */
 import { Command, ComposerPill, MenuItem, Panel, Plugin, Style, createKeyed } from "@opencode/plugin/gui"
 import { For, Show, createSignal, onCleanup } from "solid-js"
-import { formatFooter, gauge, nextUp, openChanges, startsTaskGroup, type BoardState, type Change, type DispatchOptions } from "./board.ts"
+import { formatFooter, gauge, nextUp, openChanges, startsTaskGroup, taskGroupHeader, type BoardState, type Change, type DispatchOptions } from "./board.ts"
 import { openBoard, runGuiAction } from "./gui-actions.ts"
 import { BoardRpc } from "./rpc.ts"
 
@@ -195,7 +195,17 @@ export default Plugin.define({
                     <Show when={change.total === 0}><p>尚無任務</p></Show>
                     <ul class="opsx-tasks">
                       <For each={expanded().has(change.name) ? change.tasks : change.tasks.slice(0, 3)}>{(task, index) => (
-                        <li classList={{ "opsx-group-start": startsTaskGroup(change.tasks, index()) }}><span class="opsx-mark" classList={{ "opsx-done": task.done }} role="img" aria-label={task.done ? "已完成" : "未完成"}><ui.Icon name={task.done ? "circle-check" : "dash"} size="small" /></span><span>{task.id} {task.title}</span></li>
+                        <>
+                        {/* 大項第一筆上方顯示 tasks.md 的 `##` 標題與該大項完成數。 */}
+                        <Show when={taskGroupHeader(change.tasks, index())}>
+                          {(header) => (
+                            <li class="opsx-group-title" classList={{ "opsx-group-start": index() > 0 }}>
+                              <span>{header().title}</span><span>{header().done}/{header().total}</span>
+                            </li>
+                          )}
+                        </Show>
+                        <li classList={{ "opsx-group-start": startsTaskGroup(change.tasks, index()) && !taskGroupHeader(change.tasks, index()) }}><span class="opsx-mark" classList={{ "opsx-done": task.done }} role="img" aria-label={task.done ? "已完成" : "未完成"}><ui.Icon name={task.done ? "circle-check" : "dash"} size="small" /></span><span>{task.id} {task.title}</span></li>
+                        </>
                       )}</For>
                     </ul>
                     <Show when={change.total > 3}>
@@ -224,7 +234,8 @@ export default Plugin.define({
       .opsx-progress{height:4px;border-radius:2px;overflow:hidden;background:color-mix(in srgb,currentColor 18%,transparent);margin-top:6px}
       .opsx-progress>span{display:block;height:100%;background:#a6e3a1}
       .opsx-list{overflow:auto;min-height:0;flex:1}.opsx-change{padding:12px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
-      .opsx-tasks{list-style:none;padding:0;margin:12px 0}.opsx-tasks li{display:flex;gap:8px;margin:8px 0}.opsx-tasks li>span:last-child{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.opsx-tasks li.opsx-group-start{margin-top:12px;padding-top:12px;border-top:1px dashed color-mix(in srgb,currentColor 18%,transparent)}
+      .opsx-tasks{list-style:none;padding:0;margin:12px 0}.opsx-tasks li{display:flex;gap:8px;margin:8px 0}.opsx-tasks li>span:last-child{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.opsx-tasks li.opsx-group-start{margin-top:16px}
+      .opsx-tasks li.opsx-group-title{justify-content:space-between;font-weight:600}.opsx-tasks li.opsx-group-title>span:last-child{flex:none;font-weight:400;color:color-mix(in srgb,currentColor 55%,transparent)}
       .opsx-mark{flex:none;display:inline-flex;align-items:center;height:1lh;color:color-mix(in srgb,currentColor 45%,transparent)}.opsx-mark.opsx-done{color:#a6e3a1}
       .opsx-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
     `)

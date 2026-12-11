@@ -9,6 +9,7 @@ import {
   createRootResolver,
   archivePrompt,
   dispatchAction,
+  footerLines,
   formatFooter,
   gauge,
   loadBoard,
@@ -23,6 +24,7 @@ import {
   rowKey,
   startsTaskGroup,
   stepIndex,
+  taskGroupHeader,
   textWidth,
   watchBoard,
   watchConfig,
@@ -55,6 +57,19 @@ describe("parseTasks", () => {
   test("strips ANSI escapes and control characters from titles", () => {
     const tasks = parseTasks("- [ ] 1.1 \u001b[31m紅色\u001b[0m\u0007 任務")
     assert.equal(tasks[0].title, "紅色 任務")
+  })
+
+  // 任務記下所在的 `##` 標題；`#` 文件標題與 `###` 細節標題不改變所屬大項。
+  test("records the level-two heading each task belongs to", () => {
+    const tasks = parseTasks("# Tasks\n\n## 1. 基礎建設\n- [x] 1.1 a\n### 細節\n- [ ] 1.2 b\n\n## 2. \u001b[31mAPI\u001b[0m\n- [ ] 2.1 c")
+    assert.deepEqual(tasks.map((task) => task.group), ["1. 基礎建設", "1. 基礎建設", "2. API"])
+  })
+
+  // 沒寫 `##` 標題的 tasks.md 不帶 group 欄位，維持原本的資料形狀。
+  test("omits the group field when tasks have no heading", () => {
+    const tasks = parseTasks("- [ ] 1.1 a\n## 2. 有標題\n- [ ] 2.1 b")
+    assert.equal("group" in tasks[0], false)
+    assert.equal(tasks[1].group, "2. 有標題")
   })
 })
 
@@ -202,6 +217,48 @@ describe("board tasks", () => {
     const tasks = parseTasks("- [x] 1.1 a\n- [x] 1.2 b\n- [ ] 2.1 c\n- [ ] 2.2 d\n- [ ] 10.1 e")
     assert.deepEqual(tasks.map((_, index) => startsTaskGroup(tasks, index)), [false, false, true, false, true])
     assert.equal(startsTaskGroup(tasks, 5), false)
+  })
+
+  // 收起時底部只有主要操作與「? 快捷鍵」，寬度足夠時維持一行。
+  test("footer shows only primary actions and the help hint when collapsed", () => {
+    assert.deepEqual(footerLines(false, 60), [["a 執行", "u 更新", "x 封存", "? 快捷鍵"]])
+  })
+
+  // 展開後列出全部快捷鍵並以「? 收起」結尾；主要操作固定獨佔第一段。
+  test("footer lists every shortcut when help is open", () => {
+    const lines = footerLines(true, 200)
+    assert.deepEqual(lines[0], ["a 執行", "u 更新", "x 封存"])
+    assert.equal(lines.length, 2)
+    assert.equal(lines[1].at(-1), "? 收起")
+    assert.ok(lines[1].includes("q/Esc 關閉"))
+  })
+
+  // 窄面板時依顯示寬度換行，每個「按鍵＋說明」不拆開，每行都不超過寬度。
+  test("footer wraps by display width without splitting a shortcut", () => {
+    const lines = footerLines(true, 24)
+    for (const line of lines) assert.ok(textWidth(line.join("  ")) <= 24 || line.length === 1)
+    assert.deepEqual(lines.flat().slice(0, 3), ["a 執行", "u 更新", "x 封存"])
+    assert.ok(lines.length > 2)
+  })
+
+  // 有標題時以標題切分：同一標題下編號跳號不分段，標題改變即使編號相同也分段。
+  test("splits groups by heading when headings exist", () => {
+    const tasks = parseTasks("## A\n- [ ] 1.1 a\n- [ ] 2.1 b\n## B\n- [ ] 2.2 c")
+    assert.deepEqual(tasks.map((_, index) => startsTaskGroup(tasks, index)), [false, false, true])
+  })
+
+  // 標題列顯示在大項第一筆上方，完成數涵蓋整個大項；沒有標題或不是第一筆時不顯示。
+  test("reports the heading and progress for the first task of each group", () => {
+    const tasks = parseTasks("## 1. 基礎\n- [x] 1.1 a\n- [ ] 1.2 b\n## 2. API\n- [x] 2.1 c\n- [x] 2.2 d\n- [ ] 2.3 e")
+    assert.deepEqual(tasks.map((_, index) => taskGroupHeader(tasks, index)), [
+      { title: "1. 基礎", done: 1, total: 2 },
+      undefined,
+      { title: "2. API", done: 2, total: 3 },
+      undefined,
+      undefined,
+    ])
+    const plain = parseTasks("- [ ] 1.1 a\n- [ ] 2.1 b")
+    assert.deepEqual(plain.map((_, index) => taskGroupHeader(plain, index)), [undefined, undefined])
   })
 
   const ready = (...changes: Change[]): BoardState => ({ kind: "ready", changes, done: 0, total: 0 })

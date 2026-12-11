@@ -35,3 +35,13 @@ test("changed 事件保留可選 workspace 欄位且拒絕額外屬性", () => {
   assert.equal(BoardRpc.events.changed.schema.additionalProperties, false)
   assert.equal(BoardRpc.methods.read.input.additionalProperties, false)
 })
+
+// 任務的大項標題是選填欄位；其他未知欄位仍會被拒絕。
+test("任務契約接受選填的 group 欄位", () => {
+  const ready = BoardRpc.methods.read.output.anyOf.find((item) => item.properties.kind.const === "ready")
+  assert.ok(ready && "changes" in ready.properties)
+  const task = ready.properties.changes.items.properties.tasks.items
+  assert.deepEqual(task.properties.group, { type: "string" })
+  assert.deepEqual(task.required, ["id", "title", "done"])
+  assert.equal(task.additionalProperties, false)
+})

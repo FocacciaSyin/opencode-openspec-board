@@ -4,7 +4,7 @@ const task = {
   type: "object",
   additionalProperties: false,
   required: ["id", "title", "done"],
-  properties: { id: { type: "string" }, title: { type: "string" }, done: { type: "boolean" } },
+  properties: { id: { type: "string" }, title: { type: "string" }, done: { type: "boolean" }, group: { type: "string" } },
 } as const
 
 export const BoardRpc = Rpc.define({

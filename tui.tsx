@@ -13,6 +13,7 @@ import {
   createRootResolver,
   archivePrompt,
   dispatchAction,
+  footerLines,
   formatFooter,
   gauge,
   loadBoard,
@@ -20,6 +21,7 @@ import {
   openChanges,
   releaseLock,
   startsTaskGroup,
+  taskGroupHeader,
   resolveSelection,
   retainExpanded,
   rowKey,
@@ -111,6 +113,8 @@ function Board(props: {
   // 以列的 key 記住選取位置，檔案重新載入或展開／收合時仍停在同一張 change 或同一個任務。
   const [selectedKey, setSelectedKey] = createSignal<string>()
   const [onlyOpen, setOnlyOpen] = createSignal(false)
+  // 底部預設只列主要操作；按 ? 展開完整快捷鍵清單。
+  const [showHelp, setShowHelp] = createSignal(false)
   let lastIndex = 0
   let list: ScrollBoxRenderable | undefined
 
@@ -140,6 +144,11 @@ function Board(props: {
     props.panel.focus()
   }
   const expandedRows = (change: Change) => props.expanded().has(change.name) && change.total > 0
+  /** 是否為頂部「下一項」指到的任務。 */
+  const isUpcoming = (change: Change, task: Task) => {
+    const value = upcoming()
+    return value !== undefined && value.change.name === change.name && value.task.id === task.id
+  }
   const rowId = (row: BoardRow) =>
     row.task ? `openspec-task-${row.change.name}-${row.task.id}` : `openspec-header-${row.change.name}`
   let revealPending = false
@@ -159,7 +168,6 @@ function Board(props: {
   createEffect(() => { props.expanded(); revealSelected() })
   // 左側留 1 欄、右側留 3 欄；width() 對齊可視內容寬度，量表與完成數一起內縮。
   const width = () => Math.max(24, props.panel.width - 6)
-  const line = (text: string, fg?: string) => <text fg={fg} wrapMode="none" truncate>{fit(text, width())}</text>
   const remaining = () => {
     const current = props.state()
     return current.kind === "ready" ? current.total - current.done : 0
@@ -168,9 +176,12 @@ function Board(props: {
     const current = props.state()
     return current.kind === "ready" && current.total === 0
   }
+  /** 標題右側的總進度：完成數與百分比合在同一行。 */
   const doneLabel = () => {
     const current = props.state()
-    return current.kind === "ready" ? `${current.done}/${current.total}` : ""
+    if (current.kind !== "ready") return ""
+    if (current.total === 0) return `${current.done}/${current.total}`
+    return `${current.done}/${current.total} · ${Math.round((current.done / current.total) * 100)}%`
   }
   const allComplete = () => {
     const current = props.state()
@@ -179,12 +190,8 @@ function Board(props: {
   const summary = () => {
     const current = props.state()
     if (current.kind !== "ready" || current.total === 0) return undefined
-    const meta = `${Math.round((current.done / current.total) * 100)}%`
-    return {
-      cells: gauge(current.done, current.total, Math.max(10, width() - meta.length - 2)),
-      meta,
-      complete: current.done === current.total,
-    }
+    // 百分比已移到標題列，總量表占滿整行。
+    return { cells: gauge(current.done, current.total, width()) }
   }
   const message = () => {
     const current = props.state()
@@ -192,16 +199,23 @@ function Board(props: {
       : current.kind === "no-changes" ? "目前沒有進行中的 change"
       : current.kind === "no-openspec" ? "尚無可顯示的 OpenSpec 任務" : undefined
   }
-  /** 標題列整行留給名稱；只有零任務時在右側標示「尚無任務」。 */
-  const changeLine = (item: Change, active: boolean) => {
-    const marker = item.total === 0 ? "·" : expandedRows(item) ? "▾" : "▸"
+  /**
+   * 標題列整行留給名稱；只有零任務時在右側標示「尚無任務」。
+   * 左側兩欄留給選取色條，接著是狀態記號：零任務 –、全部完成 ✓、已展開 ▾、收合 ▸。
+   */
+  const changeLine = (item: Change) => {
+    const marker = item.total === 0 ? "–" : item.done === item.total ? "✓" : expandedRows(item) ? "▾" : "▸"
     const right = item.total === 0 ? "尚無任務" : ""
-    const prefix = `${active ? "> " : "  "}${marker} `
-    const nameWidth = Math.max(6, width() - textWidth(prefix) - (right ? textWidth(right) + 1 : 0))
+    const prefix = `${marker} `
+    const nameWidth = Math.max(6, width() - 2 - textWidth(prefix) - (right ? textWidth(right) + 1 : 0))
     const name = fit(item.name, nameWidth)
-    const pad = right ? Math.max(1, width() - textWidth(prefix) - textWidth(name) - textWidth(right)) : 0
+    const pad = right ? Math.max(1, width() - 2 - textWidth(prefix) - textWidth(name) - textWidth(right)) : 0
     return { prefix, name, pad, right }
   }
+  /** 選取中的列在最左側顯示選取色的 ┃，未選取時留同寬的空白，讓內容不跳動。 */
+  const selectBar = (active: boolean) => (
+    <text fg={SELECT} wrapMode="none" flexShrink={0}>{active ? "┃ " : "  "}</text>
+  )
   // 完成數欄寬取所有 change 的最大值，讓各量表右緣對齊。
   const countWidth = createMemo(() =>
     Math.max(0, ...visible().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
@@ -409,6 +423,7 @@ function Board(props: {
       { id: "openspec-board.all-tasks", bind: "a", run: () => void apply() },
       { id: "openspec-board.archive", bind: "x", run: () => void archive() },
       { id: "openspec-board.close", bind: "q,escape", run: () => props.panel.close() },
+      { id: "openspec-board.help", bind: "?", run: () => setShowHelp((value) => !value) },
     ],
     bindings: [
       "openspec-board.up",
@@ -422,39 +437,33 @@ function Board(props: {
       "openspec-board.all-tasks",
       "openspec-board.archive",
       "openspec-board.close",
+      "openspec-board.help",
     ],
   }))
 
-  /** 底部提示依寬度換行，每個「按鍵＋說明」為不可拆單位。 */
-  const footerRows = () => {
-    const groups = [
-      ["a 執行", "u 更新", "x 封存"],
-      ["Enter 展開/收合", "c 全部收合", "g 下一項", "f 只看未完成", "↑↓ 移動", "r 重新載入", "q/Esc 關閉"],
-    ]
-    const lines: string[] = []
-    for (const row of groups) {
-      let current = ""
-      for (const group of row) {
-        const candidate = current ? `${current}   ${group}` : group
-        if (current && textWidth(candidate) > width() - 2) {
-          lines.push(`  ${current}`)
-          current = group
-        } else {
-          current = candidate
-        }
-      }
-      if (current) lines.push(`  ${current}`)
-    }
-    return lines
+  const footerRows = () => footerLines(showHelp(), width())
+  /** 一組快捷鍵：按鍵用一般文字色、說明用淡色，一眼分出哪個是按鍵。 */
+  const keyGroup = (group: string, gap: string) => {
+    const split = group.indexOf(" ")
+    return (
+      <>
+        <text fg={context.theme.text.muted} wrapMode="none">{gap}</text>
+        <text fg={context.theme.text.base} wrapMode="none">{group.slice(0, split)}</text>
+        <text fg={context.theme.text.muted} wrapMode="none">{group.slice(split)}</text>
+      </>
+    )
   }
 
   return (
     <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingLeft={1} paddingRight={3}>
-      <box flexDirection="column" flexShrink={0}>
+      {/* 頂部以空行與清單分開，不再加分隔線。 */}
+      <box flexDirection="column" flexShrink={0} marginBottom={1}>
         <box flexDirection="row" height={1} justifyContent="space-between">
-          <text fg={context.theme.text.base} wrapMode="none" truncate>{fit("OpenSpec Tasks", width())}</text>
+          <text fg={context.theme.text.base} wrapMode="none" truncate>
+            {fit("OpenSpec Tasks", Math.max(6, width() - textWidth(doneLabel()) - 1))}
+          </text>
           <Show when={props.state().kind === "ready"}>
-            <text fg={allComplete() ? BAR_FILL : context.theme.text.base} wrapMode="none">{doneLabel()}</text>
+            <text fg={allComplete() ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{doneLabel()}</text>
           </Show>
         </box>
         <Show when={summary()}>
@@ -463,7 +472,6 @@ function Board(props: {
               {/* 空字串的 text 仍佔一欄，格數為 0 的段落不渲染，避免量表錯位。 */}
               <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
               <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
-              <text fg={value().complete ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{`  ${value().meta}`}</text>
             </box>
           )}
         </Show>
@@ -472,15 +480,17 @@ function Board(props: {
         </Show>
         <Show when={upcoming()}>
           {(value) => (
-            <text fg={context.theme.text.muted} wrapMode="none" truncate>
-              {fit(`下一項 ${value().change.name} · ${value().task.id}${onlyOpen() ? "   f 顯示全部" : ""}`, width())}
-            </text>
+            <box flexDirection="row" height={1} marginTop={1}>
+              <text fg={context.theme.text.muted} wrapMode="none" flexShrink={0}>{"下一項  "}</text>
+              <text fg={context.theme.text.base} wrapMode="none" truncate>
+                {fit(`${value().change.name} · ${value().task.id}${onlyOpen() ? "   f 顯示全部" : ""}`, Math.max(6, width() - 8))}
+              </text>
+            </box>
           )}
         </Show>
         <Show when={onlyOpen() && !upcoming()}>
-          <text fg={context.theme.text.muted}>沒有未完成的 change</text>
+          <box marginTop={1}><text fg={context.theme.text.muted}>沒有未完成的 change</text></box>
         </Show>
-        {line("─".repeat(width()), "#5a5f7a")}
       </box>
       {/* shortcut: 停用離屏裁切以更新標題座標；大量任務造成延遲時改用離屏排版座標定位。 */}
       <scrollbox
@@ -508,26 +518,29 @@ function Board(props: {
                 }}
               >
                 <box flexDirection="row" height={1} flexShrink={0}>
+                  {selectBar(isSelected(item))}
                   <text
                     fg={isSelected(item) ? SELECT : item.total > 0 && item.done === item.total ? BAR_FILL : context.theme.text.base}
                     wrapMode="none" truncate
                   >
                     {(() => {
-                      const line = changeLine(item, isSelected(item))
+                      const line = changeLine(item)
                       return line.prefix + line.name + " ".repeat(line.pad)
                     })()}
                   </text>
                   <Show when={item.total === 0}>
-                    <text fg={context.theme.text.muted} wrapMode="none">{changeLine(item, isSelected(item)).right}</text>
+                    <text fg={context.theme.text.muted} wrapMode="none">{changeLine(item).right}</text>
                   </Show>
                 </box>
                 <Show when={changeBar(item)}>
                   {(value) => (
                     <box flexDirection="row" height={1} flexShrink={0}>
-                      <text fg={context.theme.text.muted}>{"    "}</text>
+                      {selectBar(isSelected(item))}
+                      <text fg={context.theme.text.muted}>{"  "}</text>
                       <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
                       <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
-                      <text fg={item.done === item.total ? BAR_FILL : REMAIN} wrapMode="none" flexShrink={0}>{`  ${value().count}`}</text>
+                      {/* 未完成用淡色，只有全部完成才用完成色。 */}
+                      <text fg={item.done === item.total ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{`  ${value().count}`}</text>
                     </box>
                   )}
                 </Show>
@@ -535,22 +548,39 @@ function Board(props: {
               <For each={expandedRows(item) ? item.tasks : []}>
                 {(task, taskIndex) => (
                   <>
-                    {/* 大項之間以縮排的細虛線分隔，上下各留一行，與 change 之間的空行區隔層級。 */}
-                    <Show when={startsTaskGroup(item.tasks, taskIndex())}>
-                      <box flexShrink={0} marginTop={1} marginBottom={1}>
-                        {line(`  ${"┈".repeat(Math.max(0, width() - 2))}`, "#3b3f54")}
-                      </box>
+                    {/* 大項第一筆上方顯示 tasks.md 的 `##` 標題與該大項完成數；大項之間空一行。 */}
+                    <Show when={taskGroupHeader(item.tasks, taskIndex())}>
+                      {(header) => (
+                        <box flexDirection="row" height={1} flexShrink={0} marginTop={taskIndex() > 0 ? 1 : 0}>
+                          {(() => {
+                            const count = `${header().done}/${header().total}`
+                            const title = fit(header().title, Math.max(6, width() - 4 - count.length - 1))
+                            const pad = Math.max(1, width() - 4 - textWidth(title) - count.length)
+                            return (
+                              <>
+                                <text fg={context.theme.text.base} wrapMode="none">{`    ${title}${" ".repeat(pad)}`}</text>
+                                <text fg={header().done === header().total ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{count}</text>
+                              </>
+                            )
+                          })()}
+                        </box>
+                      )}
                     </Show>
-                    {/* 同一大項內的任務之間留一行空白，長標題換行時較易分辨。 */}
-                    {/* 只有展開後的任務可被選取；選中時以 > 與標題同色標示。 */}
+                    {/* 同一大項內的任務緊接排列；沒有標題的大項只以一行空白分開。 */}
+                    {/* 只有展開後的任務可被選取；選中時左側顯示選取色條，記號與標題同色。 */}
                     <box
                       id={rowId({ change: item, task })}
                       flexDirection="row" alignItems="flex-start" flexShrink={0} width="100%"
-                      marginTop={taskIndex() > 0 && !startsTaskGroup(item.tasks, taskIndex()) ? 1 : 0}
+                      marginTop={startsTaskGroup(item.tasks, taskIndex()) && !taskGroupHeader(item.tasks, taskIndex()) ? 1 : 0}
                       onMouseDown={() => select(item, task)}
                     >
-                      <text fg={isSelected(item, task) ? SELECT : context.theme.text.muted} flexShrink={0}>
-                        {isSelected(item, task) ? "> " : "  "}{task.done ? "[x]" : "[ ]"} {task.id}{" "}
+                      {selectBar(isSelected(item, task))}
+                      {/* 已完成 ✓ 用淡色、未完成 · 用一般文字色；頂部「下一項」指到的任務用提示色。 */}
+                      <text
+                        fg={isSelected(item, task) ? SELECT : isUpcoming(item, task) ? REMAIN : task.done ? context.theme.text.muted : context.theme.text.base}
+                        flexShrink={0}
+                      >
+                        {`  ${task.done ? "✓" : "·"} ${task.id} `}
                       </text>
                       <box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
                         <For each={wrapText(task.title, Math.max(8, width() - 7 - task.id.length))}>
@@ -570,10 +600,20 @@ function Board(props: {
           )}
         </For>
       </scrollbox>
-      <box flexDirection="column" flexShrink={0}>
-        {line("─".repeat(width()), "#5a5f7a")}
+      {/* 底部以空行與清單分開；收起時只有一行，「? 快捷鍵」靠右。 */}
+      <box flexDirection="column" flexShrink={0} marginTop={1}>
         <For each={footerRows()}>
-          {(row) => <text fg={context.theme.text.muted} wrapMode="none">{row}</text>}
+          {(row) => (
+            <box flexDirection="row" height={1}>
+              <Show
+                when={!showHelp() && footerRows().length === 1}
+                fallback={<For each={row}>{(group, index) => keyGroup(group, index() > 0 ? "  " : "")}</For>}
+              >
+                <For each={row.slice(0, -1)}>{(group, index) => keyGroup(group, index() > 0 ? "  " : "")}</For>
+                {keyGroup(row[row.length - 1], " ".repeat(Math.max(2, width() - textWidth(row.join("  ")) + 2)))}
+              </Show>
+            </box>
+          )}
         </For>
       </box>
     </box>

@@ -6,6 +6,8 @@ export type Task = {
   id: string
   title: string
   done: boolean
+  /** 任務所屬的 `##` 標題文字（如「1. 基礎建設」）；tasks.md 沒寫標題時不帶此欄位。 */
+  group?: string
 }
 
 export type Change = {
@@ -104,16 +106,24 @@ function cleanTitle(value: string): string {
   return value.replace(TITLE_ESCAPE, "").replace(TITLE_CONTROL, "").trim()
 }
 
-/** 解析 tasks.md 的核取方塊；id 沿用 OpenSpec 的 `1.1` 格式。 */
+/** 解析 tasks.md 的核取方塊；id 沿用 OpenSpec 的 `1.1` 格式，並記下任務所在的 `##` 標題。 */
 export function parseTasks(markdown: string): Task[] {
   const tasks: Task[] = []
+  let group: string | undefined
   for (const line of markdown.split(/\r?\n/)) {
+    // 只認第二層標題；`#` 是整份文件標題，`###` 以下視為大項內的細節。
+    const heading = /^##\s+(.+)$/.exec(line)
+    if (heading) {
+      group = cleanTitle(heading[1]) || undefined
+      continue
+    }
     const match = /^-\s*\[([^\]]*)\]\s+(\S+)\s+(.*)$/.exec(line)
     if (!match) continue
     tasks.push({
       id: match[2],
       title: cleanTitle(match[3]),
       done: match[1].trim().toLowerCase() === "x",
+      ...(group ? { group } : {}),
     })
   }
   return tasks
@@ -463,10 +473,60 @@ export function gauge(done: number, total: number, width: number): Gauge {
   return { filled, empty: cells - filled, percent }
 }
 
-/** 判斷任務是否開啟新的大項（如 1.x 之後的 2.1），供畫面在大項之間加上分隔線。 */
+/**
+ * 判斷任務是否開啟新的大項，供畫面在大項之間留白或加上標題。
+ * 有 `##` 標題時以標題切分；都沒有標題時，以編號的大項數字切分（如 1.x 之後的 2.1）。
+ */
 export function startsTaskGroup(tasks: readonly Task[], index: number): boolean {
   if (index <= 0 || index >= tasks.length) return false
-  return tasks[index].id.split(".")[0] !== tasks[index - 1].id.split(".")[0]
+  const previous = tasks[index - 1]
+  const current = tasks[index]
+  if (previous.group !== undefined || current.group !== undefined) return previous.group !== current.group
+  return current.id.split(".")[0] !== previous.id.split(".")[0]
+}
+
+const FOOTER_ACTIONS = ["a 執行", "u 更新", "x 封存"]
+const FOOTER_MORE = ["Enter 展開/收合", "c 全部收合", "g 下一項", "f 只看未完成", "↑↓ 移動", "r 重新載入", "q/Esc 關閉"]
+
+/**
+ * 看板底部的快捷鍵，依寬度換行；每個「按鍵＋說明」不拆開，回傳每行的按鍵組。
+ * 收起時只列三個主要操作與「? 快捷鍵」；展開時先列主要操作，再列其餘按鍵並以「? 收起」結尾。
+ */
+export function footerLines(help: boolean, width: number): string[][] {
+  const rows = help ? [FOOTER_ACTIONS, [...FOOTER_MORE, "? 收起"]] : [[...FOOTER_ACTIONS, "? 快捷鍵"]]
+  const lines: string[][] = []
+  for (const row of rows) {
+    let current: string[] = []
+    for (const group of row) {
+      const candidate = [...current, group]
+      if (current.length > 0 && textWidth(candidate.join("  ")) > width) {
+        lines.push(current)
+        current = [group]
+      } else {
+        current = candidate
+      }
+    }
+    if (current.length > 0) lines.push(current)
+  }
+  return lines
+}
+
+export type TaskGroupHeader = { title: string; done: number; total: number }
+
+/**
+ * 回傳這個任務上方要顯示的大項標題與該大項的完成數；不是大項第一筆、或大項沒有標題時回傳 undefined。
+ * 完成數以完整任務清單計算，即使畫面只預覽前幾筆也一致。
+ */
+export function taskGroupHeader(tasks: readonly Task[], index: number): TaskGroupHeader | undefined {
+  const first = tasks[index]
+  if (!first?.group || (index > 0 && !startsTaskGroup(tasks, index))) return undefined
+  let done = 0
+  let total = 0
+  for (let at = index; at < tasks.length && (at === index || !startsTaskGroup(tasks, at)); at++) {
+    total++
+    if (tasks[at].done) done++
+  }
+  return { title: first.group, done, total }
 }
 
 /** 存檔保留仍存在的 change；清空專案狀態時一併重設展開清單。 */
