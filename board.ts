@@ -177,7 +177,7 @@ export function runContext(dir: string, timeout = 30000): Promise<string> {
 }
 
 /**
- * 這個目錄可能屬於 OpenSpec 專案：目錄本身有 openspec/，或任何上層的 openspec/ 裡有
+ * 這個目錄可能屬於 OpenSpec 專案：目錄本身有 openspec/，或 Git 邊界內的上層 openspec/ 裡有
  * config.yaml、config.yml、changes 或 specs。使用外部 store 的專案也會放 openspec/config.yaml 指向 store，
  * 所以都沒有就一定不是 OpenSpec 專案。
  * 上層要看內容：OpenSpec CLI 的全域資料夾（如 AppData\Local\openspec）也叫這個名字，但不是專案。
@@ -187,6 +187,8 @@ export function nearOpenSpec(dir: string): boolean {
   let current = resolve(dir)
   if (hasOpenSpec(current)) return true
   for (;;) {
+    // 根目錄本身已檢查過；worktree 的 .git 是檔案，也要停止向上找。
+    if (existsSync(join(current, ".git"))) return false
     const parent = dirname(current)
     if (parent === current) return false
     current = parent
@@ -244,6 +246,7 @@ function watchNearest(target: string, onChange: () => void): () => void {
   let parentWatcher: FSWatcher | undefined
   let bound = ""
   let boundIdentity = ""
+  let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const nearest = (path: string): string | undefined => {
@@ -267,6 +270,7 @@ function watchNearest(target: string, onChange: () => void): () => void {
   }
 
   const schedule = () => {
+    if (closed) return
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = undefined
@@ -280,6 +284,7 @@ function watchNearest(target: string, onChange: () => void): () => void {
    * 持續重設 debounce 使 onChange 永遠不觸發；偵測到目錄本體已變就立即關閉舊 watcher。
    */
   const onEvent = () => {
+    if (closed) return
     if (watcher && identityOf(bound) !== boundIdentity) {
       watcher.close()
       watcher = undefined
@@ -328,6 +333,7 @@ function watchNearest(target: string, onChange: () => void): () => void {
   bind()
 
   return () => {
+    closed = true
     if (timer) clearTimeout(timer)
     watcher?.close()
     parentWatcher?.close()

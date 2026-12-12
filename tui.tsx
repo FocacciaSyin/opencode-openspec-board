@@ -56,7 +56,8 @@ function disabled(): boolean {
 }
 
 /** 路徑比較用；Windows 大小寫不敏感，避免 session 目錄格式不同造成反覆切換。 */
-function sameDir(left: string, right: string): boolean {
+function sameDir(left: string | undefined, right: string | undefined): boolean {
+  if (!left || !right) return left === right
   const normalize = (value: string) => {
     const fixed = resolve(value).replace(/\\/g, "/")
     return process.platform === "win32" ? fixed.toLowerCase() : fixed
@@ -205,30 +206,26 @@ function Board(props: {
       : current.kind === "no-changes" ? "目前沒有進行中的 change"
       : current.kind === "no-openspec" ? "尚無可顯示的 OpenSpec 任務" : undefined
   }
-  /**
-   * 標題列整行留給名稱；只有零任務時在右側標示「尚無任務」。
-   * 左側兩欄留給選取色條，接著是狀態記號：零任務 –、全部完成 ✓、已展開 ▾、收合 ▸。
-   */
+  // 完成數對齊右緣；名稱至少留 20 欄，放不下才將量表移到下一行。
+  const countWidth = createMemo(() =>
+    Math.max(0, ...visible().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
+  const inlineBar = () => width() >= 4 + 20 + 2 + 12 + 2 + countWidth()
   const changeLine = (item: Change) => {
     const marker = item.total === 0 ? "–" : item.done === item.total ? "✓" : expandedRows(item) ? "▾" : "▸"
-    const right = item.total === 0 ? "尚無任務" : ""
+    const right = item.total === 0 ? textWidth("尚無任務") : inlineBar() ? 12 + 2 + countWidth() : 0
     const prefix = `${marker} `
-    const nameWidth = Math.max(6, width() - 2 - textWidth(prefix) - (right ? textWidth(right) + 1 : 0))
-    const name = fit(item.name, nameWidth)
-    const pad = right ? Math.max(1, width() - 2 - textWidth(prefix) - textWidth(name) - textWidth(right)) : 0
-    return { prefix, name, pad, right }
+    const available = width() - 2 - textWidth(prefix) - right
+    const name = fit(item.name, available - (right ? 2 : 0))
+    return prefix + name + (right ? " ".repeat(Math.max(0, available - textWidth(name))) : "")
   }
   /** 選取中的列在最左側顯示選取色的 ┃，未選取時留同寬的空白，讓內容不跳動。 */
   const selectBar = (active: boolean) => (
     <text fg={SELECT} wrapMode="none" flexShrink={0}>{active ? "┃ " : "  "}</text>
   )
-  // 完成數欄寬取所有 change 的最大值，讓各量表右緣對齊。
-  const countWidth = createMemo(() =>
-    Math.max(0, ...visible().filter((item) => item.total > 0).map((item) => textWidth(`${item.done}/${item.total}`))))
   const changeBar = (item: Change) => {
     if (item.total === 0) return undefined
     const count = `${item.done}/${item.total}`.padStart(countWidth())
-    const barWidth = Math.max(10, width() - 4 - 2 - count.length)
+    const barWidth = inlineBar() ? 12 : Math.max(1, width() - 4 - 2 - count.length)
     return { cells: gauge(item.done, item.total, barWidth), count }
   }
   const toast = (message: string, variant: "success" | "warning" | "info") =>
@@ -463,7 +460,7 @@ function Board(props: {
   }
 
   return (
-    <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingTop={1} paddingLeft={1} paddingRight={3}>
+    <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingTop={1} paddingBottom={1} paddingLeft={1} paddingRight={3}>
       {/* 面板上方留一行空白，標題才不會緊貼 OpenCode 的分頁列；頂部以空行與清單分開，不再加分隔線。 */}
       <box flexDirection="column" flexShrink={0} marginBottom={1}>
         {/* 寬度與下方量表相同，右側的總進度才會和量表右緣對齊。 */}
@@ -512,15 +509,13 @@ function Board(props: {
       >
         <Show when={message()}>{(text) => <text fg={context.theme.text.muted} wrapMode="word">{text()}</text>}</Show>
         <For each={visible()}>
-          {(item, position) => (
+          {(item) => (
             <box
               id={`openspec-change-${item.name}`} flexDirection="column" flexShrink={0} width="100%"
-              marginTop={position() > 0 ? 1 : 0}
+              marginBottom={expandedRows(item) ? 1 : 0}
             >
-              {/* 標題列只放名稱，量表列右側顯示完成數；展開後才列出 tasks。 */}
               <box
-                id={`openspec-header-${item.name}`} flexDirection="column" flexShrink={0}
-                marginBottom={expandedRows(item) ? 1 : 0}
+                id={`openspec-header-${item.name}`} flexDirection={inlineBar() ? "row" : "column"} flexShrink={0}
                 onMouseDown={() => {
                   select(item)
                   if (item.total > 0) props.toggle(item.name)
@@ -532,20 +527,19 @@ function Board(props: {
                     fg={isSelected(item) ? SELECT : item.total > 0 && item.done === item.total ? BAR_FILL : context.theme.text.base}
                     wrapMode="none" truncate
                   >
-                    {(() => {
-                      const line = changeLine(item)
-                      return line.prefix + line.name + " ".repeat(line.pad)
-                    })()}
+                    {changeLine(item)}
                   </text>
                   <Show when={item.total === 0}>
-                    <text fg={context.theme.text.muted} wrapMode="none">{changeLine(item).right}</text>
+                    <text fg={context.theme.text.muted} wrapMode="none">尚無任務</text>
                   </Show>
                 </box>
                 <Show when={changeBar(item)}>
                   {(value) => (
                     <box flexDirection="row" height={1} flexShrink={0}>
-                      {selectBar(isSelected(item))}
-                      <text fg={context.theme.text.muted}>{"  "}</text>
+                      <Show when={!inlineBar()}>
+                        {selectBar(isSelected(item))}
+                        <text fg={context.theme.text.muted}>{"  "}</text>
+                      </Show>
                       <Show when={value().cells.filled > 0}><text fg={BAR_FILL}>{"━".repeat(value().cells.filled)}</text></Show>
                       <Show when={value().cells.empty > 0}><text fg={BAR_TRACK}>{"─".repeat(value().cells.empty)}</text></Show>
                       {/* 未完成用淡色，只有全部完成才用完成色。 */}
@@ -557,10 +551,10 @@ function Board(props: {
               <For each={expandedRows(item) ? item.tasks : []}>
                 {(task, taskIndex) => (
                   <>
-                    {/* 大項第一筆上方顯示 tasks.md 的 `##` 標題與該大項完成數；大項之間空一行。 */}
+                    {/* 有標題時直接用標題分組，省去額外空行。 */}
                     <Show when={taskGroupHeader(item.tasks, taskIndex())}>
                       {(header) => (
-                        <box flexDirection="row" height={1} flexShrink={0} marginTop={taskIndex() > 0 ? 1 : 0}>
+                        <box flexDirection="row" height={1} flexShrink={0}>
                           {(() => {
                             const count = `${header().done}/${header().total}`
                             const title = fit(header().title, Math.max(6, width() - 4 - count.length - 1))
@@ -635,7 +629,7 @@ export default disabled()
       id: PLUGIN_ID,
       setup(context) {
         const baseDir = context.location?.directory ?? process.cwd()
-        const [dir, setDir] = createSignal(baseDir)
+        const [dir, setDir] = createSignal<string>()
         const [boardRoot, setBoardRoot] = createSignal(baseDir)
         const [state, setState] = createSignal<BoardState>({ kind: "no-openspec" })
         const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
@@ -681,6 +675,8 @@ export default disabled()
 
         let stopChanges: (() => void) | undefined
         let stopConfig: (() => void) | undefined
+        let disposed = false
+        let switchPending = false
 
         const stopWatching = () => {
           stopChanges?.()
@@ -689,9 +685,11 @@ export default disabled()
 
         /** 解析 root 後才讀 changes 並建立 watcher；undefined 代表已被較新的切換取代。 */
         const boot = async (target: string) => {
+          if (disposed) return
           debugCount("boot")
           const started = Date.now()
           const root = await resolver.resolve(target)
+          if (disposed) return
           debugLog("boot.resolved", {
             target,
             ms: Date.now() - started,
@@ -720,7 +718,6 @@ export default disabled()
         }
 
         const watchDir = (target: string) => {
-          stopConfig?.()
           stopConfig = watchConfig(target, () => {
             debugCount("watch.config")
             resolver.forget(target)
@@ -728,25 +725,19 @@ export default disabled()
           })
         }
 
-        const switchDir = (next: string) => {
-          if (!next || sameDir(next, dir())) return
+        const switchDir = (next: string | undefined) => {
+          if (disposed || sameDir(next, dir())) return
           debugCount("switchDir")
           debugLog("switchDir", { from: dir(), to: next })
           stopWatching()
+          stopConfig?.()
+          stopConfig = undefined
           updateState({ kind: "no-openspec" })
           setDir(next)
+          if (!next) return
           setBoardRoot(next)
           watchDir(next)
           void boot(next)
-        }
-
-        watchDir(baseDir)
-        void boot(baseDir)
-
-        /** r：重新解析 root、重讀 tasks 並重建 watcher，作為自動更新失效時的手動補救。 */
-        const reload = async () => {
-          resolver.forget(dir())
-          await boot(dir())
         }
 
         const sessionDir = (sessionID?: string) => {
@@ -758,47 +749,55 @@ export default disabled()
           }
         }
 
-        const follow = (sessionID?: string) => {
-          debugCount("follow")
+        const activeDir = () => {
           const route = context.ui.router.current()
-          if (sessionID && (route.type !== "session" || route.sessionID !== sessionID)) return
-          // 在 session 畫面時，沒有 sessionID 的呼叫者（例如首頁的輸入框）不能把目錄拉回啟動目錄，
-          // 否則會和 session 的呼叫者互相切來切去。
-          if (!sessionID && route.type === "session") return
-          const next = sessionDir(sessionID) ?? baseDir
-          // 不追蹤 dir()：只在路由或 session 資料改變時重新判斷，避免「切換目錄又觸發切換」的循環。
-          if (!sameDir(next, untrack(dir))) {
-            debugLog("follow.switch", { sessionID, from: untrack(dir), to: next })
-            queueMicrotask(() => switchDir(next))
+          // Session 資料尚未載入時先停用看板，不以啟動目錄代替。
+          if (route.type === "session") return sessionDir(route.sessionID) || undefined
+          try {
+            return context.data.location.default()?.directory || baseDir
+          } catch {
+            return baseDir
           }
         }
 
-        /** 首頁沒有 sessionID，改跟隨預設 location；它也是 Solid signal，換專案會重算。 */
-        const followLocation = () => {
-          let next: string | undefined
-          try {
-            next = context.data.location.default()?.directory
-          } catch {
-            next = undefined
-          }
-          if (next && !sameDir(next, untrack(dir))) {
-            debugLog("followLocation.switch", { from: untrack(dir), to: next })
-            queueMicrotask(() => switchDir(next))
-          }
+        const reload = async () => {
+          const target = activeDir()
+          if (!target || !sameDir(target, dir())) return
+          resolver.forget(target)
+          await boot(target)
+        }
+
+        const follow = (sessionID?: string) => {
+          if (disposed) return
+          debugCount("follow")
+          const route = context.ui.router.current()
+          if (route.type === "session" ? sessionID !== route.sessionID : !!sessionID) return
+          // 追蹤當前位置，但執行時重新確認，避免套用過期的切換。
+          if (sameDir(activeDir(), untrack(dir)) || switchPending) return
+          switchPending = true
+          queueMicrotask(() => {
+            switchPending = false
+            if (!disposed) switchDir(activeDir())
+          })
         }
 
         const sessionState = (sessionID: string): BoardState => {
           const route = context.ui.router.current()
           return route.type === "session" && route.sessionID === sessionID
-            && sameDir(sessionDir(sessionID) ?? baseDir, dir()) ? state() : { kind: "no-openspec" }
+            && dir() && sameDir(sessionDir(sessionID), dir()) ? state() : { kind: "no-openspec" }
         }
 
         const openBoard = async () => {
+          const target = activeDir()
+          if (!target || !sameDir(target, dir())) {
+            context.ui.toast.show({ message: "正在取得專案目錄，請稍後再試", variant: "info" })
+            return
+          }
           let current = state()
           // 專案可能是外掛啟動後才初始化，或 store 後來才修好；先重問一次再判斷。
           if (current.kind === "no-openspec" || current.kind === "unresolved") {
-            resolver.forget(dir())
-            await boot(dir())
+            await reload()
+            if (disposed || !sameDir(target, activeDir()) || !sameDir(target, dir())) return
             current = state()
           }
           if (current.kind === "no-openspec") {
@@ -829,7 +828,7 @@ export default disabled()
         context.ui.slot({
           append: "home.footer.status",
           render: () => {
-            followLocation()
+            createEffect(() => follow())
             return <Footer text={() => formatFooter(state())} onOpen={openBoard} />
           },
         })
@@ -866,6 +865,7 @@ export default disabled()
         })
 
         return () => {
+          disposed = true
           debugLog("dispose")
           stopHeartbeat()
           stopWatching()

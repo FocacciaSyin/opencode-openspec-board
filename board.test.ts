@@ -389,6 +389,29 @@ describe("resolveRoot", () => {
   before(() => { root = mkdtempSync(join(tmpdir(), "openspec-runner-")) })
   after(() => { rmSync(root, { recursive: true, force: true }) })
 
+  test("stops at Git roots, including worktrees, but accepts their own external store", async () => {
+    for (const kind of ["repo", "worktree"]) {
+      const parent = join(root, kind)
+      const repo = join(parent, "inner")
+      const child = join(repo, "src")
+      mkdirSync(join(parent, "openspec", "changes"), { recursive: true })
+      mkdirSync(child, { recursive: true })
+      if (kind === "repo") mkdirSync(join(repo, ".git"))
+      else writeFileSync(join(repo, ".git"), "gitdir: ../metadata")
+      let calls = 0
+      const run = async () => {
+        calls++
+        return JSON.stringify({ root: { path: parent } })
+      }
+      assert.equal(await resolveRoot(child, run), null)
+      assert.equal(calls, 0)
+      mkdirSync(join(repo, "openspec"))
+      writeFileSync(join(repo, "openspec", "config.yaml"), "store: external\n")
+      assert.deepEqual(await resolveRoot(child, run), { path: parent })
+      assert.equal(calls, 1)
+    }
+  })
+
   // CLI 不可用時，非 OpenSpec 專案仍保持隱藏。
   test("runner failure stays hidden without an OpenSpec directory", async () => {
     assert.equal(await resolveRoot(root, async () => { throw new Error("missing") }), null)
