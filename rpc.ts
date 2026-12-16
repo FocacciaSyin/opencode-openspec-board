@@ -4,12 +4,30 @@ const task = {
   type: "object",
   additionalProperties: false,
   required: ["id", "title", "done"],
-  properties: { id: { type: "string" }, title: { type: "string" }, done: { type: "boolean" }, group: { type: "string" } },
+  properties: { id: { type: "string" }, title: { type: "string" }, done: { type: "boolean" }, group: { type: "string" }, groupStart: { type: "boolean" } },
 } as const
 
 export const BoardRpc = Rpc.define({
   id: "openspec-board",
   methods: {
+    documents: {
+      input: {
+        type: "object", additionalProperties: false, required: ["root"],
+        properties: { root: { type: "string" }, search: { type: "string" }, spec: { type: "string" }, archive: { type: "string" } },
+      },
+      output: {
+        anyOf: [
+          { type: "string" },
+          { type: "object", required: ["specs", "archive", "matches", "requirements"], additionalProperties: false,
+            properties: {
+              specs: { type: "array", items: { type: "string" } },
+              archive: { type: "array", items: { type: "string" } },
+              matches: { type: "array", items: { type: "string" } },
+              requirements: { type: "number" },
+            } },
+        ],
+      },
+    },
     read: {
       input: {
         type: "object",
@@ -20,7 +38,7 @@ export const BoardRpc = Rpc.define({
         anyOf: [
           ...["no-openspec", "no-changes"].map((kind) => ({
             type: "object" as const,
-            properties: { kind: { const: kind } },
+            properties: { kind: { const: kind }, root: { type: "string" } },
             required: ["kind"],
             additionalProperties: false,
           })),
@@ -36,6 +54,7 @@ export const BoardRpc = Rpc.define({
             additionalProperties: false,
             properties: {
               kind: { const: "ready" },
+              root: { type: "string" },
               done: { type: "number" },
               total: { type: "number" },
               changes: {

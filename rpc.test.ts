@@ -22,7 +22,7 @@ test("server 註冊看板契約並在卸載時清理", async (t) => {
   const cleanup = await plugin.setup(context as unknown as Parameters<typeof plugin.setup>[0])
   assert.equal(definition, BoardRpc)
   assert.equal(BoardRpc.id, "openspec-board")
-  assert.deepEqual(Object.keys(BoardRpc.methods), ["read"])
+  assert.deepEqual(Object.keys(BoardRpc.methods).sort(), ["documents", "read"])
   assert.deepEqual(Object.keys(BoardRpc.events), ["changed"])
   assert.equal(typeof cleanup, "function")
   await (cleanup as () => Promise<void>)()

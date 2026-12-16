@@ -8,6 +8,7 @@ export type Task = {
   done: boolean
   /** 任務所屬的 `##` 標題文字（如「1. 基礎建設」）；tasks.md 沒寫標題時不帶此欄位。 */
   group?: string
+  groupStart?: boolean
 }
 
 export type Change = {
@@ -110,11 +111,13 @@ function cleanTitle(value: string): string {
 export function parseTasks(markdown: string): Task[] {
   const tasks: Task[] = []
   let group: string | undefined
+  let headingChanged = false
   for (const line of markdown.split(/\r?\n/)) {
     // 只認第二層標題；`#` 是整份文件標題，`###` 以下視為大項內的細節。
     const heading = /^##\s+(.+)$/.exec(line)
     if (heading) {
       group = cleanTitle(heading[1]) || undefined
+      headingChanged = true
       continue
     }
     const match = /^-\s*\[([^\]]*)\]\s+(\S+)\s+(.*)$/.exec(line)
@@ -124,7 +127,9 @@ export function parseTasks(markdown: string): Task[] {
       title: cleanTitle(match[3]),
       done: match[1].trim().toLowerCase() === "x",
       ...(group ? { group } : {}),
+      ...(headingChanged && group && tasks.at(-1)?.group === group ? { groupStart: true } : {}),
     })
+    headingChanged = false
   }
   return tasks
 }
@@ -468,6 +473,7 @@ export function createBoardSource(dir: string, changed: () => void, run: Context
 
   return {
     read,
+    root: () => rootPath,
     dispose() {
       disposed = true
       revision++
@@ -507,6 +513,7 @@ export function startsTaskGroup(tasks: readonly Task[], index: number): boolean 
   if (index <= 0 || index >= tasks.length) return false
   const previous = tasks[index - 1]
   const current = tasks[index]
+  if (current.groupStart) return true
   if (previous.group !== undefined || current.group !== undefined) return previous.group !== current.group
   return current.id.split(".")[0] !== previous.id.split(".")[0]
 }
@@ -575,18 +582,72 @@ export function stepIndex(current: number, delta: number, count: number): number
 }
 
 /** 看板上可用方向鍵選取的一列；沒有 task 代表 change 標題列。 */
-export type BoardRow = { change: Change; task?: Task }
+export type Section = TaskGroupHeader & { key: string; folded: boolean; start: number }
+export type BoardRow = { change: Change; task?: Task; section?: Section }
+export type View = { expanded: string[]; folds: Record<string, boolean>; position?: string }
+
+export function sections(change: Change, folds: View["folds"]) {
+  const counts = new Map<string, number>()
+  const result: Section[] = []
+  change.tasks.forEach((_, start) => {
+    const h = taskGroupHeader(change.tasks, start)
+    if (!h) return
+    const n = counts.get(h.title) ?? 0
+    counts.set(h.title, n + 1)
+    const key = JSON.stringify([change.name, h.title, n])
+    result.push({ ...h, start, key, folded: folds[key] ?? h.done === h.total })
+  })
+  return result
+}
+
+export function restoreView(raw: unknown, changes: Change[], preview = false): View {
+  const view = raw as Partial<View> | null
+  const names = Array.isArray(raw) ? raw : view?.expanded
+  const expanded = changes.filter(c => c.total && Array.isArray(names) && names.includes(c.name)).map(c => c.name)
+  const folds: View["folds"] = {}
+  for (const change of changes) {
+    for (const s of sections(change, {})) {
+      const saved = view?.folds?.[s.key]
+      // 只記錄與預設不同的偏好，完成狀態切換後自動失效。
+      if (typeof saved === "boolean" && saved !== s.folded) folds[s.key] = saved
+    }
+  }
+  const position = typeof view?.position === "string" ? view.position : undefined
+  const rows = boardRows(changes, new Set(expanded), folds, preview)
+  const row = rows[resolveSelection(rows, position, 0)]
+  return { expanded, folds, position: row && position ? rowKey(row) : undefined }
+}
 
 /** 列出可選取列：每張 change 的標題，以及已展開 change（有任務）的每個任務。 */
-export function boardRows(changes: readonly Change[], expanded: ReadonlySet<string>): BoardRow[] {
-  return changes.flatMap((change) => [
-    { change },
-    ...(expanded.has(change.name) && change.total > 0 ? change.tasks.map((task) => ({ change, task })) : []),
-  ])
+export function boardRows(changes: readonly Change[], expanded: ReadonlySet<string>, folds: View["folds"] = {}, preview = false): BoardRow[] {
+  const rows: BoardRow[] = []
+  for (const change of changes) {
+    rows.push({ change })
+    const open = expanded.has(change.name)
+    if (!open && !preview) continue
+    const headers = new Map(sections(change, folds).map(s => [s.start, s]))
+    let folded = false
+    change.tasks.forEach((task, i) => {
+      if (!open && i >= 3) return
+      const section = headers.get(i)
+      if (section) rows.push({ change, section })
+      if (section || !task.group) folded = !!section?.folded
+      if (!folded) rows.push({ change, task })
+    })
+  }
+  return rows
+}
+
+export function toggleFold(folds: View["folds"], section: Section) {
+  const next = { ...folds }
+  if (section.key in next) delete next[section.key]
+  else next[section.key] = !section.folded
+  return next
 }
 
 /** 選取列的識別值；以 change 名稱與任務 id 組成，檔案重新載入後仍能找回同一列。 */
 export function rowKey(row: BoardRow): string {
+  if (row.section) return `${row.change.name}\0#${row.section.key}`
   return row.task ? `${row.change.name}\u0000${row.task.id}` : row.change.name
 }
 
@@ -597,6 +658,9 @@ export function resolveSelection(rows: readonly BoardRow[], key: string | undefi
     const exact = rows.findIndex((row) => rowKey(row) === key)
     if (exact >= 0) return exact
     const name = key.split("\u0000")[0]
+    const group = rows.findIndex(({ change, section }) => change.name === name && section?.folded &&
+      change.tasks.slice(section.start, section.start + section.total).some(task => rowKey({ change, task }) === key))
+    if (group >= 0) return group
     const header = rows.findIndex((row) => !row.task && row.change.name === name)
     if (header >= 0) return header
   }

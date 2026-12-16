@@ -25,6 +25,7 @@ function mount() {
     return () => { active-- }
   }
   const modules = {
+    "./documents.ts": { documents: () => { throw new Error("啟動不應讀取文件") } },
     "@opentui/solid/jsx-runtime": { jsx() {} },
     "@opencode/plugin/tui": { Plugin: { define: (plugin) => plugin } },
     "solid-js": {

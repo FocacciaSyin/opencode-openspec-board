@@ -1,9 +1,11 @@
 /** @jsxImportSource solid-js */
 import { Command, ComposerPill, MenuItem, Panel, Plugin, Style, createKeyed } from "@opencode/plugin/gui"
-import { For, Show, createSignal, onCleanup } from "solid-js"
-import { formatFooter, gauge, nextUp, openChanges, startsTaskGroup, taskGroupHeader, type BoardState, type Change, type DispatchOptions } from "./board.ts"
+import { For, Show, createSignal, createEffect, createMemo, onCleanup } from "solid-js"
+import { boardRows, restoreView, rowKey, toggleFold, formatFooter, gauge, nextUp, openChanges, startsTaskGroup, type View, type BoardState, type Change, type DispatchOptions } from "./board.ts"
 import { openBoard, runGuiAction } from "./gui-actions.ts"
 import { BoardRpc } from "./rpc.ts"
+import { createLibrary, pages } from "./library.ts"
+import type { Library } from "./documents.ts"
 
 export default Plugin.define({
   setup(context) {
@@ -17,24 +19,17 @@ export default Plugin.define({
     let directory = ""
     let refresh = async (_force = false): Promise<void> => {}
 
-    // GUI 重開後保留展開狀態；以專案目錄區分，換專案不互相污染。
-    const storageKey = (dir: string) => `openspec-board:expanded:${dir}`
-    const loadExpanded = (dir: string): Set<string> => {
-      if (!dir || typeof localStorage === "undefined") return new Set()
-      try {
-        const raw = localStorage.getItem(storageKey(dir))
-        const names: unknown = raw ? JSON.parse(raw) : []
-        return new Set(Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [])
-      } catch {
-        return new Set()
-      }
+    const [view, setView] = createSignal<View>({ expanded: [], folds: {} })
+    const memory = new Map<string, View>()
+    let scope = ""
+    const save = (patch: Partial<View>) => {
+      if (!scope) return
+      const next = { ...view(), ...patch }
+      setView(next)
+      memory.set(scope, next)
+      try { localStorage.setItem(scope, JSON.stringify(next)) } catch {}
     }
-    const saveExpanded = (value: ReadonlySet<string>) => {
-      if (!directory || typeof localStorage === "undefined") return
-      try {
-        localStorage.setItem(storageKey(directory), JSON.stringify([...value]))
-      } catch {}
-    }
+    const saveExpanded = (value: ReadonlySet<string>) => save({ expanded: [...value] })
     const open = () => openBoard(context)
 
     createKeyed(() => {
@@ -49,7 +44,8 @@ export default Plugin.define({
       setSessionKey(target.key)
       directory = target.location.directory
       setState({ kind: "no-openspec" })
-      setExpanded(loadExpanded(directory))
+      scope = ""
+      setExpanded(new Set<string>())
       const controller = new AbortController()
       let request = 0
       const read = async (force = false) => {
@@ -61,9 +57,15 @@ export default Plugin.define({
             signal: controller.signal,
           }) as BoardState
           if (controller.signal.aborted || sequence !== request) return
+          if (next.kind === "ready" || next.kind === "no-changes") {
+            scope = "openspec-board:view:" + JSON.stringify([directory, target.location.workspaceID, (next as {root?:string}).root])
+            let raw: unknown = memory.get(scope)
+            try { raw ??= JSON.parse(localStorage.getItem(scope) ?? localStorage.getItem(`openspec-board:expanded:${directory}`) ?? "null") } catch {}
+            const restored = restoreView(raw, next.kind === "ready" ? next.changes : [], true)
+            setExpanded(new Set(restored.expanded))
+            save(restored)
+          }
           setState(next)
-          const names = new Set(next.kind === "ready" ? next.changes.map((item) => item.name) : [])
-          setExpanded((previous) => new Set([...previous].filter((name) => names.has(name))))
         } catch {
           if (controller.signal.aborted || sequence !== request) return
           setState({ kind: "unresolved", message: "無法讀取 OpenSpec 看板；請確認目前 server 已載入此外掛，再按重新整理。" })
@@ -103,7 +105,7 @@ export default Plugin.define({
       title: "收合所有任務",
       group: "OpenSpec",
       bind: "c",
-      scope: ".opsx-board",
+      scope: ".opsx-changes",
       hidden: true,
       run: () => {
         const next = new Set<string>()
@@ -128,6 +130,12 @@ export default Plugin.define({
       mobile: { title: "OpenSpec Tasks", order: 45, kind: "menu", icon: "file-tree" },
       list: ({ open }) => open.includes("board") ? [tab] : [],
       render: (props) => {
+        const root = () => (state() as { root?: string }).root
+        const docs = createLibrary(() => `${sessionKey()}:${root()}`, state, async query => {
+          const session = context.sessions.current()
+          if (!session?.location || session.key !== props.session.key || !root()) throw new Error("無法讀取")
+          return await session.server.client.rpc(BoardRpc).documents({ root: root()!, ...query }, { location: session.location }) as Library | string
+        })
         const changes = () => {
           const current = state()
           return props.session.key === sessionKey() && current.kind === "ready" ? current.changes : []
@@ -161,11 +169,40 @@ export default Plugin.define({
           if (next.has(name)) next.delete(name)
           else next.add(name)
           setExpanded(next)
-          saveExpanded(next)
+          save({ expanded: [...next], position: name })
         }
 
+        const folds = createMemo(() => view().folds)
+        let list: HTMLDivElement
+        createEffect(() => {
+          if (docs.page() !== "Changes" || loading() || !changes().length) return
+          requestAnimationFrame(() => {
+            if (!list?.isConnected || !view().position) return
+            const anchor = Array.from(list.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === JSON.stringify(view().position))
+            if (anchor) list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top
+          })
+        })
+
         return (
-          <section class="opsx-board" aria-label="OpenSpec 任務看板" tabIndex={0}>
+          <section class="opsx-board" classList={{ "opsx-changes": docs.page() === "Changes" }} aria-label="OpenSpec 任務看板" tabIndex={0}>
+            <nav class="opsx-actions" aria-label="OpenSpec">
+              <For each={pages}>{p => <button aria-pressed={docs.page() === p} onClick={() => docs.open(p)}>{p}</button>}</For>
+            </nav>
+            <Show when={docs.page() === "Changes"} fallback={
+              <>
+                <Show when={docs.item()} fallback={
+                  <input type="search" placeholder={docs.page() === "Specs" ? "搜尋規格全文" : "搜尋封存名稱"} aria-label="搜尋" value={docs.query()} onInput={e => docs.search(e.currentTarget.value)} />
+                }>
+                  <button onClick={() => docs.select("")}>‹ 返回 · {docs.item()}</button>
+                </Show>
+                <p class="opsx-stats">{docs.stats()}</p>
+                <div class="opsx-list" role="status">
+                  {docs.message()}
+                  <For each={docs.names()}>{name => <button class="opsx-doc" onClick={() => docs.select(name)}>{name}</button>}</For>
+                  <Show when={docs.text()}><pre>{docs.text()}</pre></Show>
+                </div>
+              </>
+            }>
             <header class="opsx-row">
               <h2>OpenSpec Tasks</h2>
               <Show when={changes().length > 0}>
@@ -182,11 +219,16 @@ export default Plugin.define({
             </Show>
             <Show when={onlyOpen() && !upcoming()}><p class="opsx-hint">沒有未完成的 change</p></Show>
             <Show when={!loading()} fallback={<ui.Loader />}>
-              <div class="opsx-list">
+              <div class="opsx-list" ref={list} onScroll={event => {
+                const box = event.currentTarget
+                const top = box.getBoundingClientRect().top
+                const anchor = Array.from(box.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.getBoundingClientRect().bottom > top)
+                if (anchor) save({ position: JSON.parse(anchor.dataset.anchor!) })
+              }}>
                 <Show when={message()}><p role="status">{message()}</p></Show>
                 <For each={visible()}>{(change) => (
                   <article class="opsx-change" aria-label={change.name}>
-                    <div class="opsx-row"><h3>{change.name}</h3><span>{change.done}/{change.total}</span></div>
+                    <div class="opsx-row" data-anchor={JSON.stringify(change.name)}><h3>{change.name}</h3><span>{change.done}/{change.total}</span></div>
                     <Show when={change.total > 0}>
                       <div class="opsx-progress" role="progressbar" aria-valuemin={0} aria-valuemax={change.total} aria-valuenow={change.done}>
                         <span style={{ width: `${gauge(change.done, change.total, 100).percent}%` }} />
@@ -194,19 +236,19 @@ export default Plugin.define({
                     </Show>
                     <Show when={change.total === 0}><p>尚無任務</p></Show>
                     <ul class="opsx-tasks">
-                      <For each={expanded().has(change.name) ? change.tasks : change.tasks.slice(0, 3)}>{(task, index) => (
-                        <>
-                        {/* 大項第一筆上方顯示 tasks.md 的 `##` 標題與該大項完成數。 */}
-                        <Show when={taskGroupHeader(change.tasks, index())}>
-                          {(header) => (
-                            <li class="opsx-group-title" classList={{ "opsx-group-start": index() > 0 }}>
-                              <span>{header().title}</span><span>{header().done}/{header().total}</span>
-                            </li>
-                          )}
-                        </Show>
-                        <li classList={{ "opsx-group-start": startsTaskGroup(change.tasks, index()) && !taskGroupHeader(change.tasks, index()) }}><span class="opsx-mark" classList={{ "opsx-done": task.done }} role="img" aria-label={task.done ? "已完成" : "未完成"}><ui.Icon name={task.done ? "circle-check" : "dash"} size="small" /></span><span>{task.id} {task.title}</span></li>
-                        </>
-                      )}</For>
+                      <For each={boardRows([change], expanded(), folds(), true).slice(1)}>{row => {
+                        const anchor = JSON.stringify(rowKey(row))
+                        const s = row.section
+                        if (s) return <li class="opsx-group-title" data-anchor={anchor}>
+                          <button aria-expanded={!s.folded} onClick={() => {
+                            if (s.folded && change.total > 3 && !expanded().has(change.name)) toggle(change.name)
+                            save({ folds: toggleFold(folds(), s), position: rowKey(row) })
+                            Array.from(list.querySelectorAll("button")).find(el => el.parentElement?.dataset.anchor === anchor)?.focus()
+                          }}>{s.folded ? "▸" : "▾"} {s.title}</button><span>{s.done}/{s.total}</span>
+                        </li>
+                        const task = row.task!
+                        return <li data-anchor={anchor} classList={{ "opsx-group-start": !task.group && startsTaskGroup(change.tasks, change.tasks.indexOf(task)) }}><span class="opsx-mark" classList={{ "opsx-done": task.done }} role="img" aria-label={task.done ? "已完成" : "未完成"}><ui.Icon name={task.done ? "circle-check" : "dash"} size="small" /></span><span>{task.id} {task.title}</span></li>
+                      }}</For>
                     </ul>
                     <Show when={change.total > 3}>
                       <ui.Button size="small" variant="ghost" icon={expanded().has(change.name) ? "chevron-right" : "chevron-down"} onClick={() => toggle(change.name)}>
@@ -221,6 +263,7 @@ export default Plugin.define({
                   </article>
                 )}</For>
               </div>
+            </Show>
             </Show>
           </section>
         )
@@ -238,6 +281,11 @@ export default Plugin.define({
       .opsx-tasks li.opsx-group-title{justify-content:space-between;font-weight:600}.opsx-tasks li.opsx-group-title>span:last-child{flex:none;font-weight:400;color:color-mix(in srgb,currentColor 55%,transparent)}
       .opsx-mark{flex:none;display:inline-flex;align-items:center;height:1lh;color:color-mix(in srgb,currentColor 45%,transparent)}.opsx-mark.opsx-done{color:#a6e3a1}
       .opsx-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+      .opsx-board nav.opsx-actions{margin:0;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+      .opsx-board nav button{padding:6px 0;opacity:.65}.opsx-board nav button[aria-pressed=true]{border-bottom:2px solid currentColor;opacity:1}
+      .opsx-board button{cursor:pointer;overflow-wrap:anywhere}.opsx-board input{padding:8px;border:1px solid currentColor;border-radius:6px}
+      .opsx-board pre,.opsx-stats{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}
+      .opsx-doc{display:block;text-align:left;width:100%;padding:10px 0}.opsx-doc:hover{text-decoration:underline}
     `)
   },
 })

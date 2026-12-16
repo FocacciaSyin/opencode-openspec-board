@@ -21,9 +21,8 @@ import {
   openChanges,
   releaseLock,
   startsTaskGroup,
-  taskGroupHeader,
+  restoreView, sections, toggleFold, type View, type Section,
   resolveSelection,
-  retainExpanded,
   rowKey,
   runContext,
   textWidth,
@@ -37,6 +36,8 @@ import {
   type Task,
 } from "./board.ts"
 import { debugCount, debugLog, startHeartbeat } from "./debug.ts"
+import { documents } from "./documents.ts"
+import { createLibrary, pages } from "./library.ts"
 
 const PLUGIN_ID = "openspec-board"
 const PANEL_NAME = "openspec.board"
@@ -107,14 +108,44 @@ function Board(props: {
   state: () => BoardState
   follow: (sessionID?: string) => void
   expanded: () => ReadonlySet<string>
+  view: () => View
+  save: (patch: Partial<View>) => void
   toggle: (name: string) => void
   collapse: () => void
   lockRoot: () => string
   reload: () => Promise<void>
 }) {
   const context = usePlugin()
+  const docScope = createMemo(() => JSON.stringify([props.panel.sessionID, props.lockRoot(), ["ready","no-changes"].includes(props.state().kind)]))
+  const docs = createLibrary(docScope, props.state, async query => {
+    if (!["ready","no-changes"].includes(props.state().kind)) throw new Error("尚未載入")
+    return documents(props.lockRoot(), query)
+  })
+  const [cursor, setCursor] = createSignal(0)
+  let reader: ScrollBoxRenderable
+  createEffect(() => { docs.names(); setCursor(0) })
+  const move = (delta: number) => {
+    if (docs.item()) return reader?.scrollBy(delta)
+    if (!docs.names().length) return
+    const i = stepIndex(cursor(), delta, docs.names().length)
+    setCursor(i)
+    reader?.scrollChildIntoView(`doc-${i}`)
+  }
+  const back = () => { if (docs.item()) docs.select(""); else docs.open("Changes") }
+  const searchDocs = async () => {
+    const scope = docScope()
+    const term = await context.ui.dialog.prompt({ title: docs.page() === "Specs" ? "搜尋規格全文" : "搜尋封存名稱", value: docs.query() })
+    if (term !== undefined && scope === docScope()) docs.search(term)
+    props.panel.focus()
+  }
   // 以列的 key 記住選取位置，檔案重新載入或展開／收合時仍停在同一張 change 或同一個任務。
-  const [selectedKey, setSelectedKey] = createSignal<string>()
+  const selectedKey = () => props.view().position
+  const setSelectedKey = (position: string) => props.save({ position })
+  const folds = createMemo(() => props.view().folds)
+  const toggleGroup = (change: Change, s: Section) => {
+    props.save({ position: rowKey({ change, section: s }), folds: toggleFold(folds(), s) })
+    props.panel.focus()
+  }
   const [onlyOpen, setOnlyOpen] = createSignal(false)
   // 底部預設只列主要操作；按 ? 展開完整快捷鍵清單。
   const [showHelp, setShowHelp] = createSignal(false)
@@ -133,7 +164,7 @@ function Board(props: {
   }
   const visible = (): Change[] => onlyOpen() ? openChanges(changes()) : changes()
   const upcoming = () => nextUp(visible())
-  const rows = createMemo(() => boardRows(visible(), props.expanded()))
+  const rows = createMemo(() => boardRows(visible(), props.expanded(), folds()))
   const selectedIndex = createMemo(() => {
     lastIndex = resolveSelection(rows(), selectedKey(), lastIndex)
     return lastIndex
@@ -155,7 +186,7 @@ function Board(props: {
     return value !== undefined && value.change.name === change.name && value.task.id === task.id
   }
   const rowId = (row: BoardRow) =>
-    row.task ? `openspec-task-${row.change.name}-${row.task.id}` : `openspec-header-${row.change.name}`
+    row.section ? `openspec-group-${row.section.key}` : row.task ? `openspec-task-${row.change.name}-${row.task.id}` : `openspec-header-${row.change.name}`
   let revealPending = false
   const revealAfterLayout = () => {
     debugCount("board.renderBefore")
@@ -172,7 +203,7 @@ function Board(props: {
     revealPending = true
     context.renderer.requestRender()
   }
-  createEffect(() => { props.expanded(); revealSelected() })
+  createEffect(() => { if (docs.page() === "Changes") { props.expanded(); revealSelected() } })
   // 左側留 1 欄、右側留 3 欄；width() 對齊可視內容寬度，量表與完成數一起內縮。
   const width = () => Math.max(24, props.panel.width - 6)
   const remaining = () => {
@@ -355,6 +386,12 @@ function Board(props: {
     mode: "base",
     priority: 20,
     commands: [
+      ...pages.map((p, i) => ({ id: `openspec-board.page-${i}`, bind: String(i + 1), run: () => docs.open(p) })),
+      { id: "openspec-board.doc-up", bind: "up", run: () => move(-1) },
+      { id: "openspec-board.doc-down", bind: "down", run: () => move(1) },
+      { id: "openspec-board.doc-open", bind: "return", run: () => { if (docs.names()[cursor()]) docs.select(docs.names()[cursor()]) } },
+      { id: "openspec-board.doc-back", bind: "q,escape", run: back },
+      { id: "openspec-board.doc-search", bind: "/", run: () => { if (!docs.item()) void searchDocs() } },
       {
         id: "openspec-board.up",
         bind: "up",
@@ -379,6 +416,8 @@ function Board(props: {
         run: () => {
           const current = selected()
           if (!current) return
+          const section = selectedRow()?.section
+          if (section) return toggleGroup(current, section)
           setSelectedKey(rowKey({ change: current }))
           props.toggle(current.name)
         },
@@ -403,6 +442,8 @@ function Board(props: {
           const value = upcoming()
           if (!value) return
           if (!props.expanded().has(value.change.name)) props.toggle(value.change.name)
+          const section = sections(value.change, folds()).find(s => s.folded && value.change.tasks.slice(s.start, s.start + s.total).includes(value.task))
+          if (section) toggleGroup(value.change, section)
           setSelectedKey(rowKey({ change: value.change, task: value.task }))
         },
       },
@@ -430,6 +471,8 @@ function Board(props: {
       { id: "openspec-board.help", bind: "?,shift+?,shift+/", run: () => setShowHelp((value) => !value) },
     ],
     bindings: [
+      ...pages.map((_, i) => `openspec-board.page-${i}`),
+      ...(docs.page() !== "Changes" ? ["openspec-board.doc-up", "openspec-board.doc-down", "openspec-board.doc-open", "openspec-board.doc-back", "openspec-board.doc-search"] : [
       "openspec-board.up",
       "openspec-board.down",
       "openspec-board.toggle-tasks",
@@ -442,6 +485,7 @@ function Board(props: {
       "openspec-board.archive",
       "openspec-board.close",
       "openspec-board.help",
+      ]),
     ],
   }))
 
@@ -461,6 +505,21 @@ function Board(props: {
 
   return (
     <box flexDirection="column" width="100%" height="100%" minHeight={0} paddingTop={1} paddingBottom={1} paddingLeft={1} paddingRight={3}>
+      <box flexDirection="row" flexShrink={0} flexWrap="wrap" marginBottom={1}>
+        <For each={pages}>{(p,i) => <text fg={docs.page() === p ? SELECT : context.theme.text.muted} onMouseDown={() => { props.panel.focus(); docs.open(p) }}>{`${i()+1} ${p}  `}</text>}</For>
+      </box>
+      <Show when={docs.page() === "Changes"} fallback={
+        <>
+          <text flexShrink={0} fg={context.theme.text.muted}>{docs.stats() || docs.item()}</text>
+          <Show when={!docs.item()}><text fg={SELECT} onMouseDown={() => void searchDocs()}>{`/ 搜尋 ${docs.query()}`}</text></Show>
+          <scrollbox ref={el => { reader = el }} flexGrow={1} flexShrink={1} minHeight={0} scrollX={false} contentOptions={{ flexDirection: "column" }}>
+            <Show when={docs.message()}><text>{docs.message()}</text></Show>
+            <For each={docs.names()}>{(name, i) => <text id={`doc-${i()}`} flexShrink={0} fg={cursor() === i() ? SELECT : context.theme.text.base} onMouseDown={() => docs.select(name)}>{name}</text>}</For>
+            <Show when={docs.text()}><text flexShrink={0} wrapMode="word">{docs.text()}</text></Show>
+          </scrollbox>
+          <text fg={context.theme.text.muted} onMouseDown={back}>{docs.item() ? "↑↓ 捲動  Esc 返回" : "↑↓ 選取  Enter 閱讀  Esc 返回"}</text>
+        </>
+      }>
       {/* 面板上方留一行空白，標題才不會緊貼 OpenCode 的分頁列；頂部以空行與清單分開，不再加分隔線。 */}
       <box flexDirection="column" flexShrink={0} marginBottom={1}>
         {/* 寬度與下方量表相同，右側的總進度才會和量表右緣對齊。 */}
@@ -548,20 +607,20 @@ function Board(props: {
                   )}
                 </Show>
               </box>
-              <For each={expandedRows(item) ? item.tasks : []}>
-                {(task, taskIndex) => (
+              <For each={rows().filter(r => r.change === item && (r.task || r.section))}>
+                {(row) => (
                   <>
                     {/* 有標題時直接用標題分組，省去額外空行。 */}
-                    <Show when={taskGroupHeader(item.tasks, taskIndex())}>
+                    <Show when={row.section}>
                       {(header) => (
-                        <box flexDirection="row" height={1} flexShrink={0}>
+                        <box id={rowId(row)} flexDirection="row" height={1} flexShrink={0} onMouseDown={() => toggleGroup(item, header())}>
                           {(() => {
                             const count = `${header().done}/${header().total}`
                             const title = fit(header().title, Math.max(6, width() - 4 - count.length - 1))
                             const pad = Math.max(1, width() - 4 - textWidth(title) - count.length)
                             return (
                               <>
-                                <text fg={context.theme.text.base} wrapMode="none">{`    ${title}${" ".repeat(pad)}`}</text>
+                                <text fg={selectedRow() === row ? SELECT : context.theme.text.base} wrapMode="none">{`${selectedRow() === row ? "┃" : " "} ${header().folded ? "▸" : "▾"} ${title}${" ".repeat(pad)}`}</text>
                                 <text fg={header().done === header().total ? BAR_FILL : context.theme.text.muted} wrapMode="none" flexShrink={0}>{count}</text>
                               </>
                             )
@@ -571,10 +630,10 @@ function Board(props: {
                     </Show>
                     {/* 同一大項內的任務緊接排列；沒有標題的大項只以一行空白分開。 */}
                     {/* 只有展開後的任務可被選取；選中時左側顯示選取色條，記號與標題同色。 */}
-                    <box
-                      id={rowId({ change: item, task })}
+                    <Show when={row.task} keyed>{task => <box
+                      id={rowId(row)}
                       flexDirection="row" alignItems="flex-start" flexShrink={0} width="100%"
-                      marginTop={startsTaskGroup(item.tasks, taskIndex()) && !taskGroupHeader(item.tasks, taskIndex()) ? 1 : 0}
+                      marginTop={!task.group && startsTaskGroup(item.tasks, item.tasks.indexOf(task)) ? 1 : 0}
                       onMouseDown={() => select(item, task)}
                     >
                       {selectBar(isSelected(item, task))}
@@ -595,7 +654,7 @@ function Board(props: {
                           )}
                         </For>
                       </box>
-                    </box>
+                    </box>}</Show>
                   </>
                 )}
               </For>
@@ -619,6 +678,7 @@ function Board(props: {
           )}
         </For>
       </box>
+      </Show>
     </box>
   )
 }
@@ -633,6 +693,20 @@ export default disabled()
         const [boardRoot, setBoardRoot] = createSignal(baseDir)
         const [state, setState] = createSignal<BoardState>({ kind: "no-openspec" })
         const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+        const [view, setView] = createSignal<View>({ expanded: [], folds: {} })
+        const memory = new Map<string, View>()
+        const storage = (() => {
+          try { return context.storage?.store<Record<string, View>>("board-view", { initial: {} }) }
+          catch { return undefined }
+        })()
+        const scope = () => JSON.stringify([dir(), boardRoot()])
+        const save = (patch: Partial<View>) => {
+          const key = scope()
+          const next = { ...view(), ...patch }
+          setView(next)
+          memory.set(key, next)
+          void storage?.[1](draft => { draft[key] = next }).catch(() => {})
+        }
         const stopHeartbeat = startHeartbeat()
         debugLog("setup", { baseDir })
         // 記錄每次執行 openspec context --json 的耗時；它最多等 30 秒，是可能卡住的地方之一。
@@ -656,22 +730,29 @@ export default disabled()
         }
 
         const updateState = (next: BoardState) => {
+          if (next.kind === "ready" || next.kind === "no-changes") {
+            const key = scope()
+            const restored = restoreView(memory.get(key) ?? untrack(() => storage?.[0][key]), next.kind === "ready" ? next.changes : [])
+            setExpanded(new Set(restored.expanded))
+            save(restored)
+          } else setExpanded(new Set<string>())
           setState(next)
-          setExpanded((previous) => retainExpanded(previous, next))
         }
 
         const toggleTasks = (name: string) => {
           const current = state()
           if (current.kind !== "ready" || !current.changes.some((item) => item.name === name && item.total > 0)) return
-          setExpanded((previous) => {
-            const next = new Set(previous)
-            if (next.has(name)) next.delete(name)
-            else next.add(name)
-            return next
-          })
+          const next = new Set(expanded())
+          if (next.has(name)) next.delete(name)
+          else next.add(name)
+          setExpanded(next)
+          save({ expanded: [...next] })
         }
 
-        const collapseTasks = () => setExpanded(new Set<string>())
+        const collapseTasks = () => {
+          setExpanded(new Set<string>())
+          save({ expanded: [] })
+        }
 
         let stopChanges: (() => void) | undefined
         let stopConfig: (() => void) | undefined
@@ -708,8 +789,8 @@ export default disabled()
             return
           }
 
-          updateState(timedLoad(root.path))
           setBoardRoot(root.path)
+          updateState(timedLoad(root.path))
           stopWatching()
           stopChanges = watchBoard(root.path, () => {
             debugCount("watch.changes")
@@ -837,7 +918,7 @@ export default disabled()
           append: "session.panel",
           render: (panel) => (
             <Show when={panel.name === PANEL_NAME}>
-              <Board panel={panel} state={() => sessionState(panel.sessionID)} follow={follow} expanded={expanded} toggle={toggleTasks} collapse={collapseTasks} lockRoot={boardRoot} reload={reload} />
+              <Board panel={panel} state={() => sessionState(panel.sessionID)} follow={follow} view={view} save={save} expanded={expanded} toggle={toggleTasks} collapse={collapseTasks} lockRoot={boardRoot} reload={reload} />
             </Show>
           ),
         })
