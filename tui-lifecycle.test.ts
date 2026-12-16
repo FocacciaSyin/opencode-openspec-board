@@ -7,6 +7,13 @@ import * as board from "./board.ts"
 
 // 只替換宿主、檔案監聽與 CLI，執行實際的 TUI setup，不啟動終端機。
 const source = readFileSync(new URL("./tui.tsx", import.meta.url), "utf8")
+test("同一看板 layer 的導覽鍵只能註冊一次，避免宿主先攔截其他分頁的命令", () => {
+  const layer = source.slice(source.indexOf("context.keymap.layer"), source.indexOf("bindings: ["))
+  const keys = [...layer.matchAll(/bind:\s*"([^"]+)"/g)].flatMap(m => m[1].split(","))
+  for (const key of ["up", "down", "return", "escape", "pageup", "pagedown"]) {
+    assert.equal(keys.filter(value => value === key).length, 1, key)
+  }
+})
 const { outputText } = ts.transpileModule(source, {
   fileName: "tui.tsx",
   compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },

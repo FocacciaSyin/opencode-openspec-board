@@ -51,7 +51,7 @@ Desktop 會讀取全域 `~/.config/opencode/opencode.json(c)` 的 `plugins`，�
 | 操作 | 行為 |
 | --- | --- |
 | `/opsx` | 開啟任務面板；尚未偵測到 OpenSpec 或解析失敗時會先重新偵測一次 |
-| `1` / `2` / `3` | Changes、Specs、Archive；查閱頁用 `/` 搜尋、方向鍵移動、Enter 閱讀、Esc 返回 |
+| `1` / `2` / `3` | Changes、Specs、Archive；查閱頁用 `/` 搜尋、方向鍵移動、Enter 閱讀、PgUp／PgDn 翻頁、Esc 返回 |
 | `↑` / `↓` | 移動反白；已展開的 change 可逐一移到每個任務 |
 | `Enter` | 切換選中的 change 或群組；在任務上按會收合並回到 change 標題 |
 | `c` | 收合所有展開的 change，不送出工作 |

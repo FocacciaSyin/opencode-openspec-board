@@ -387,33 +387,38 @@ function Board(props: {
     priority: 20,
     commands: [
       ...pages.map((p, i) => ({ id: `openspec-board.page-${i}`, bind: String(i + 1), run: () => docs.open(p) })),
-      { id: "openspec-board.doc-up", bind: "up", run: () => move(-1) },
-      { id: "openspec-board.doc-down", bind: "down", run: () => move(1) },
-      { id: "openspec-board.doc-open", bind: "return", run: () => { if (docs.names()[cursor()]) docs.select(docs.names()[cursor()]) } },
-      { id: "openspec-board.doc-back", bind: "q,escape", run: back },
+      { id: "openspec-board.doc-page-up", bind: "pageup", run: () => reader?.scrollBy(-reader.viewport.height) },
+      { id: "openspec-board.doc-page-down", bind: "pagedown", run: () => reader?.scrollBy(reader.viewport.height) },
       { id: "openspec-board.doc-search", bind: "/", run: () => { if (!docs.item()) void searchDocs() } },
       {
         id: "openspec-board.up",
         bind: "up",
-        enabled: () => rows().length > 0,
+        enabled: () => docs.page() !== "Changes" || rows().length > 0,
         run: () => {
+          if (docs.page() !== "Changes") return move(-1)
           setSelectedKey(rowKey(rows()[stepIndex(selectedIndex(), -1, rows().length)]))
         },
       },
       {
         id: "openspec-board.down",
         bind: "down",
-        enabled: () => rows().length > 0,
+        enabled: () => docs.page() !== "Changes" || rows().length > 0,
         run: () => {
+          if (docs.page() !== "Changes") return move(1)
           setSelectedKey(rowKey(rows()[stepIndex(selectedIndex(), 1, rows().length)]))
         },
       },
       {
         id: "openspec-board.toggle-tasks",
         bind: "return",
-        enabled: () => (selected()?.total ?? 0) > 0,
+        enabled: () => docs.page() === "Changes" ? (selected()?.total ?? 0) > 0 : !!docs.names()[cursor()],
         // 在任務列按 Enter 會收合所屬 change，游標退回該 change 標題。
         run: () => {
+          if (docs.page() !== "Changes") {
+            const name = docs.names()[cursor()]
+            if (name) docs.select(name)
+            return
+          }
           const current = selected()
           if (!current) return
           const section = selectedRow()?.section
@@ -466,16 +471,18 @@ function Board(props: {
       },
       { id: "openspec-board.all-tasks", bind: "a", run: () => void apply() },
       { id: "openspec-board.archive", bind: "x", run: () => void archive() },
-      { id: "openspec-board.close", bind: "q,escape", run: () => props.panel.close() },
+      { id: "openspec-board.close", bind: "q,escape", run: () => docs.page() === "Changes" ? props.panel.close() : back() },
       // 有些終端機按 ? 時會連同 Shift 一起回報，所以三種寫法都綁（與 OpenCode 內建的 diff.help 相同）。
       { id: "openspec-board.help", bind: "?,shift+?,shift+/", run: () => setShowHelp((value) => !value) },
     ],
     bindings: [
       ...pages.map((_, i) => `openspec-board.page-${i}`),
-      ...(docs.page() !== "Changes" ? ["openspec-board.doc-up", "openspec-board.doc-down", "openspec-board.doc-open", "openspec-board.doc-back", "openspec-board.doc-search"] : [
+      ...(docs.page() !== "Changes" && docs.item() ? ["openspec-board.doc-page-up", "openspec-board.doc-page-down"] : []),
       "openspec-board.up",
       "openspec-board.down",
       "openspec-board.toggle-tasks",
+      "openspec-board.close",
+      ...(docs.page() !== "Changes" ? ["openspec-board.doc-search"] : [
       "openspec-board.collapse-all",
       "openspec-board.next-up",
       "openspec-board.filter",
@@ -483,7 +490,6 @@ function Board(props: {
       "openspec-board.update",
       "openspec-board.all-tasks",
       "openspec-board.archive",
-      "openspec-board.close",
       "openspec-board.help",
       ]),
     ],
@@ -517,7 +523,7 @@ function Board(props: {
             <For each={docs.names()}>{(name, i) => <text id={`doc-${i()}`} flexShrink={0} fg={cursor() === i() ? SELECT : context.theme.text.base} onMouseDown={() => docs.select(name)}>{name}</text>}</For>
             <Show when={docs.text()}><text flexShrink={0} wrapMode="word">{docs.text()}</text></Show>
           </scrollbox>
-          <text fg={context.theme.text.muted} onMouseDown={back}>{docs.item() ? "↑↓ 捲動  Esc 返回" : "↑↓ 選取  Enter 閱讀  Esc 返回"}</text>
+          <text fg={context.theme.text.muted} onMouseDown={back}>{docs.item() ? "↑↓ 捲動  PgUp/PgDn 翻頁  Esc 返回" : "↑↓ 選取  Enter 閱讀  Esc 返回"}</text>
         </>
       }>
       {/* 面板上方留一行空白，標題才不會緊貼 OpenCode 的分頁列；頂部以空行與清單分開，不再加分隔線。 */}
